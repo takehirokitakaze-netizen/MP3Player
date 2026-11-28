@@ -43,6 +43,8 @@ class MainActivity : Activity() {
     private lateinit var seekBar: SeekBar
     private lateinit var playButton: Button
     private lateinit var speedView: TextView
+    private lateinit var keyView: TextView
+    private var shownKeys: List<Int>? = null
     private lateinit var listView: ListView
     private lateinit var selectionBar: View
     private lateinit var deleteButton: Button
@@ -74,6 +76,7 @@ class MainActivity : Activity() {
         seekBar = findViewById(R.id.seek)
         playButton = findViewById(R.id.btn_play)
         speedView = findViewById(R.id.speed)
+        keyView = findViewById(R.id.key)
         listView = findViewById(R.id.list)
         selectionBar = findViewById(R.id.selection_bar)
         deleteButton = findViewById(R.id.btn_sel_delete)
@@ -101,6 +104,14 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.btn_speed_down).setOnClickListener { changeSpeed(-0.05f) }
         findViewById<Button>(R.id.btn_speed_up).setOnClickListener { changeSpeed(0.05f) }
         findViewById<Button>(R.id.btn_speed_reset).setOnClickListener { setSpeed(1.0f) }
+
+        // キーは曲ごとに保存される（次にその曲が流れた時も同じキー）
+        findViewById<Button>(R.id.btn_key_down).setOnClickListener { changeKey(-1) }
+        findViewById<Button>(R.id.btn_key_up).setOnClickListener { changeKey(+1) }
+        findViewById<Button>(R.id.btn_key_reset).setOnClickListener {
+            PlaybackService.instance?.setKey(0)
+            refreshUi()
+        }
 
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
@@ -247,6 +258,23 @@ class MainActivity : Activity() {
         c.setPlaybackSpeed(rounded)
     }
 
+    private fun changeKey(delta: Int) {
+        val service = PlaybackService.instance ?: return
+        if (service.player.mediaItemCount == 0) return
+        val before = service.currentKey()
+        service.changeKey(delta)
+        if (service.currentKey() == before) {
+            Toast.makeText(this, "キーは±12までです", Toast.LENGTH_SHORT).show()
+        }
+        refreshUi()
+    }
+
+    private fun keyLabel(k: Int): String = when {
+        k == 0 -> "原曲キー"
+        k > 0 -> "キー +$k"
+        else -> "キー $k"
+    }
+
     private fun pickFolder() {
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_FOLDER)
     }
@@ -273,6 +301,7 @@ class MainActivity : Activity() {
         listView.clearChoices()
         listView.choiceMode = ListView.CHOICE_MODE_SINGLE
         shownTracks = null // 一覧を作り直させる
+        shownKeys = null
         selectionBar.visibility = View.GONE
         refreshUi()
     }
@@ -408,13 +437,25 @@ class MainActivity : Activity() {
         titleView.text = c.currentMediaItem?.mediaMetadata?.title ?: "「フォルダを選ぶ」から音声のあるフォルダを選んでください"
         playButton.text = if (c.isPlaying) "❚❚" else "▶"
         speedView.text = String.format(Locale.US, "%.2f倍", c.playbackParameters.speed)
+        keyView.text = keyLabel(PlaybackService.instance?.currentKey() ?: 0)
 
         if (!selectionMode) {
             val tracks = PlaybackService.instance?.tracks ?: emptyList()
-            if (tracks !== shownTracks) {
+            val keys = tracks.map { Prefs.getSongKey(this, it.uri.toString()) }
+            if (tracks !== shownTracks || keys != shownKeys) {
                 shownTracks = tracks
+                shownKeys = keys
+                // キーを変えてある曲は名前の後ろに［+2］のように表示
+                val names = tracks.mapIndexed { i, t ->
+                    val k = keys[i]
+                    when {
+                        k > 0 -> "${t.name}　［+$k］"
+                        k < 0 -> "${t.name}　［$k］"
+                        else -> t.name
+                    }
+                }
                 listView.adapter = ArrayAdapter(
-                    this, android.R.layout.simple_list_item_activated_1, tracks.map { it.name }
+                    this, android.R.layout.simple_list_item_activated_1, names
                 )
             }
             val index = c.currentMediaItemIndex

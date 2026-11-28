@@ -37,6 +37,11 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_WIDGET_PLAY = "jp.kitakaze.player.action.WIDGET_PLAY"
         private const val NOTIFICATION_ID = 1001 // Media3の通知と同じID
         private const val CHANNEL_ID = "playback_start"
+        const val MIN_KEY = -12
+        const val MAX_KEY = 12
+
+        /** 半音 n 個分の音の高さの倍率（テンポは変えない） */
+        fun pitchOf(semitones: Int): Float = Math.pow(2.0, semitones / 12.0).toFloat()
 
         /** 現在位置から ms だけ移動（曲の範囲内に収める） */
         fun seekWithin(player: Player, ms: Long) {
@@ -98,6 +103,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            applySongKey()
             saveState()
             PlayerWidget.updateAll(this@PlaybackService)
             floating?.onStateChanged()
@@ -197,6 +203,7 @@ class PlaybackService : MediaSessionService() {
         tracks = newTracks
         Prefs.get(this).edit().putString(Prefs.KEY_FOLDER, folder.toString()).apply()
         player.setMediaItems(newTracks.map { it.toMediaItem() }, 0, 0L)
+        applySongKey()
         player.prepare()
         saveState()
         PlayerWidget.updateAll(this)
@@ -240,6 +247,27 @@ class PlaybackService : MediaSessionService() {
         player.seekTo((duration * fraction.coerceIn(0f, 1f)).toLong())
     }
 
+    // ---- キー（曲ごと） ----
+
+    /** 今の曲に保存されているキー（半音）。原曲キーなら 0 */
+    fun currentKey(): Int = Prefs.getSongKey(this, player.currentMediaItem?.mediaId)
+
+    /** 曲のキーを半音単位で上げ下げして、その曲に保存する */
+    fun changeKey(delta: Int) = setKey(currentKey() + delta)
+
+    fun setKey(semitones: Int) {
+        val id = player.currentMediaItem?.mediaId ?: return
+        Prefs.setSongKey(this, id, semitones.coerceIn(MIN_KEY, MAX_KEY))
+        applySongKey()
+    }
+
+    /** 今の曲の保存済みキーを再生に反映（速度はそのまま） */
+    private fun applySongKey() {
+        val pitch = pitchOf(currentKey())
+        val now = player.playbackParameters
+        if (now.pitch != pitch) player.playbackParameters = now.withPitch(pitch)
+    }
+
     fun currentTitle(): String? = player.currentMediaItem?.mediaMetadata?.title?.toString()
 
     fun exitApp() {
@@ -280,6 +308,7 @@ class PlaybackService : MediaSessionService() {
         val index = found.indexOfFirst { it.uri.toString() == current }
         val position = if (index >= 0) prefs.getLong(Prefs.KEY_POSITION, 0L) else 0L
         player.setMediaItems(found.map { it.toMediaItem() }, index.coerceAtLeast(0), position)
+        applySongKey()
         player.prepare()
     }
 

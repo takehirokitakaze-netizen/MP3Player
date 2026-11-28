@@ -132,6 +132,39 @@
             android:text="1.00に\n戻す" />
     </LinearLayout>
 
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btn_key_down"
+            style="@style/BigButton"
+            android:text="♭\nキー下げ" />
+
+        <TextView
+            android:id="@+id/key"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1.2"
+            android:gravity="center"
+            android:text="原曲キー"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_key_up"
+            style="@style/BigButton"
+            android:text="♯\nキー上げ" />
+
+        <Button
+            android:id="@+id/btn_key_reset"
+            style="@style/BigButton"
+            android:text="原曲に\n戻す" />
+    </LinearLayout>
+
     <ListView
         android:id="@+id/list"
         android:layout_width="match_parent"
