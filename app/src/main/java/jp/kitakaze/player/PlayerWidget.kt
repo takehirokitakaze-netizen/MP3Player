@@ -35,9 +35,9 @@ open class PlayerWidget : AppWidgetProvider() {
             val service = PlaybackService.instance
             val player = service?.player
             val title = service?.currentTitle()
-                ?: prefs.getString(Prefs.KEY_TITLE, null)
-                ?: "（タップしてアプリでフォルダを選んでください）"
-            val position = player?.currentPosition ?: prefs.getLong(Prefs.KEY_POSITION, 0L)
+                ?: prefs.getString(Prefs.keyTitle(context), null)
+                ?: "（タップしてアプリで曲を選んでください）"
+            val position = player?.currentPosition ?: prefs.getLong(Prefs.keyPosition(context), 0L)
             val duration = player?.duration ?: C.TIME_UNSET
             val playing = player?.isPlaying == true
 

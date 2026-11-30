@@ -15,6 +15,22 @@ object Prefs {
     const val KEY_FLOAT_X = "float_x"
     const val KEY_FLOAT_Y = "float_y"
 
+    // ---- モード（ラジオ／音楽）----
+    // 「今の曲・位置」はモードごとに別々に保存する（音楽モードは頭に m_ を付ける）
+    const val KEY_MODE = "mode"
+    const val MODE_RADIO = "radio"
+    const val MODE_MUSIC = "music"
+    const val KEY_MUSIC_SOURCE = "m_source"        // 音楽モードで選んだ範囲（全曲／アーティスト／アルバム）
+    const val KEY_MUSIC_SOURCE_NAME = "m_source_name"
+
+    fun isMusic(context: Context): Boolean =
+        get(context).getString(KEY_MODE, MODE_RADIO) == MODE_MUSIC
+
+    private fun byMode(context: Context, base: String) = if (isMusic(context)) "m_$base" else base
+    fun keyCurrent(context: Context) = byMode(context, KEY_CURRENT)
+    fun keyTitle(context: Context) = byMode(context, KEY_TITLE)
+    fun keyPosition(context: Context) = byMode(context, KEY_POSITION)
+
     /** 曲ごとの再生位置（ミリ秒）。途中で別の曲に移っても、戻った時に続きから再生する */
     private const val SONG_POS_PREFIX = "pos_"
 

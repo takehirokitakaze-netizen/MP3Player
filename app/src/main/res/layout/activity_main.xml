@@ -40,6 +40,11 @@
             android:id="@+id/btn_float_style"
             style="@style/SmallButton"
             android:text="形：パネル" />
+
+        <Button
+            android:id="@+id/btn_mode"
+            style="@style/SmallButton"
+            android:text="モード：ラジオ" />
     </LinearLayout>
 
     <TextView

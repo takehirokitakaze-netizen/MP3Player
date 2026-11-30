@@ -34,6 +34,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_FOLDER = 10
+        private const val REQ_AUDIO = 11
         private const val MIN_SPEED = 0.5f
         private const val MAX_SPEED = 3.0f
     }
@@ -83,7 +84,11 @@ class MainActivity : Activity() {
         selectionBar = findViewById(R.id.selection_bar)
         deleteButton = findViewById(R.id.btn_sel_delete)
 
-        findViewById<Button>(R.id.btn_folder).setOnClickListener { pickFolder() }
+        // ラジオモードは「フォルダを選ぶ」、音楽モードは「曲を選ぶ」（アーティスト・アルバムから）
+        findViewById<Button>(R.id.btn_folder).setOnClickListener {
+            if (Prefs.isMusic(this)) openLibrary() else pickFolder()
+        }
+        findViewById<Button>(R.id.btn_mode).setOnClickListener { toggleMode() }
         findViewById<Button>(R.id.btn_battery).setOnClickListener { requestBatteryExemption() }
         findViewById<Button>(R.id.btn_exit).setOnClickListener {
             PlaybackService.instance?.exitApp()
@@ -127,6 +132,8 @@ class MainActivity : Activity() {
             }
         }
         listView.setOnItemLongClickListener { _, _, position, _ ->
+            // ファイルの削除はラジオモードだけ
+            if (Prefs.isMusic(this)) return@setOnItemLongClickListener false
             if (!selectionMode) enterSelection(position)
             true
         }
@@ -159,6 +166,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        updateModeButtons()
         // 「他のアプリの上に重ねて表示」の許可から戻ってきた時もここで反映
         updateFloatingButtons()
         PlaybackService.instance?.floating?.refresh()
@@ -255,6 +263,10 @@ class MainActivity : Activity() {
     private fun showAdjustDialog() {
         if (adjustDialog?.isShowing == true) return
         val view = layoutInflater.inflate(R.layout.dialog_adjust, null)
+        // ラジオモードは速度だけ、音楽モードはキーだけ
+        val music = Prefs.isMusic(this)
+        view.findViewById<View>(R.id.section_speed).visibility = if (music) View.GONE else View.VISIBLE
+        view.findViewById<View>(R.id.section_key).visibility = if (music) View.VISIBLE else View.GONE
         speedView = view.findViewById(R.id.speed)
         keyView = view.findViewById(R.id.key)
         view.findViewById<Button>(R.id.btn_speed_down).setOnClickListener { changeSpeed(-0.05f) }
@@ -294,6 +306,52 @@ class MainActivity : Activity() {
         k == 0 -> "原曲キー"
         k > 0 -> "キー +$k"
         else -> "キー $k"
+    }
+
+    // ---- モード（ラジオ／音楽）----
+
+    private fun toggleMode() {
+        val service = PlaybackService.instance
+        if (service == null) {
+            Toast.makeText(this, "プレーヤーの起動中です。もう一度押してください", Toast.LENGTH_SHORT).show()
+            return
+        }
+        exitSelection()
+        adjustDialog?.dismiss()
+        val toMusic = !Prefs.isMusic(this)
+        service.switchMode(toMusic)
+        shownTracks = null
+        shownKeys = null
+        updateModeButtons()
+        refreshUi()
+        Toast.makeText(this, if (toMusic) "音楽モードにしました" else "ラジオモードにしました", Toast.LENGTH_SHORT).show()
+        // 音楽モードでまだ何も選んでいなければ、そのまま曲選びを開く
+        if (toMusic && service.player.mediaItemCount == 0) openLibrary()
+    }
+
+    private fun updateModeButtons() {
+        val music = Prefs.isMusic(this)
+        findViewById<Button>(R.id.btn_mode).text = if (music) "モード：音楽" else "モード：ラジオ"
+        findViewById<Button>(R.id.btn_folder).text = if (music) "曲を選ぶ" else "フォルダを選ぶ"
+    }
+
+    private fun openLibrary() {
+        if (!MusicLibrary.hasPermission(this)) {
+            requestPermissions(arrayOf(MusicLibrary.permission), REQ_AUDIO)
+            return
+        }
+        startActivity(Intent(this, LibraryActivity::class.java))
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_AUDIO) return
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            PlaybackService.instance?.ensureLoaded()
+            startActivity(Intent(this, LibraryActivity::class.java))
+        } else {
+            Toast.makeText(this, "音楽ファイルを読む許可がないと、曲を選べません", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun pickFolder() {
@@ -455,17 +513,20 @@ class MainActivity : Activity() {
 
     private fun refreshUi() {
         val c = controller ?: return
-        titleView.text = c.currentMediaItem?.mediaMetadata?.title ?: "「フォルダを選ぶ」から音声のあるフォルダを選んでください"
+        val music = Prefs.isMusic(this)
+        titleView.text = c.currentMediaItem?.mediaMetadata?.title
+            ?: if (music) "「曲を選ぶ」からアーティストやアルバムを選んでください"
+            else "「フォルダを選ぶ」から音声のあるフォルダを選んでください"
         playButton.text = if (c.isPlaying) "❚❚" else "▶"
         val speedText = String.format(Locale.US, "%.2f倍", c.playbackParameters.speed)
         val keyText = keyLabel(PlaybackService.instance?.currentKey() ?: 0)
-        adjustButton.text = "速度・キー調整（$speedText／$keyText）"
+        adjustButton.text = if (music) "キー調整（$keyText）" else "速度調整（$speedText）"
         speedView?.text = speedText
         keyView?.text = keyText
 
         if (!selectionMode) {
             val tracks = PlaybackService.instance?.tracks ?: emptyList()
-            val keys = tracks.map { Prefs.getSongKey(this, it.uri.toString()) }
+            val keys = tracks.map { if (music) Prefs.getSongKey(this, it.uri.toString()) else 0 }
             if (tracks !== shownTracks || keys != shownKeys) {
                 shownTracks = tracks
                 shownKeys = keys

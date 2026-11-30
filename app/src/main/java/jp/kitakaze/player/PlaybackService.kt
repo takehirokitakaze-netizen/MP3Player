@@ -105,15 +105,18 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            applySongKey()
+            applyModeParams()
             saveState()
             PlayerWidget.updateAll(this@PlaybackService)
             floating?.onStateChanged()
         }
 
         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
-            Prefs.get(this@PlaybackService).edit()
-                .putFloat(Prefs.KEY_SPEED, playbackParameters.speed).apply()
+            // 速度はラジオモードの時だけ記憶（音楽モードは常に等速）
+            if (!Prefs.isMusic(this@PlaybackService)) {
+                Prefs.get(this@PlaybackService).edit()
+                    .putFloat(Prefs.KEY_SPEED, playbackParameters.speed).apply()
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -204,9 +207,9 @@ class PlaybackService : MediaSessionService() {
     fun loadFolder(folder: Uri, newTracks: List<Track>) {
         // フォルダを選び直しても（新しいファイルを足した時など）、今の曲があればその位置から続ける
         val prefs = Prefs.get(this)
-        val currentId = player.currentMediaItem?.mediaId ?: prefs.getString(Prefs.KEY_CURRENT, null)
+        val currentId = player.currentMediaItem?.mediaId ?: prefs.getString(Prefs.keyCurrent(this), null)
         val currentPos = if (player.currentMediaItem != null) player.currentPosition
-            else prefs.getLong(Prefs.KEY_POSITION, 0L)
+            else prefs.getLong(Prefs.keyPosition(this), 0L)
         val index = newTracks.indexOfFirst { it.uri.toString() == currentId }
         tracks = newTracks
         prefs.edit().putString(Prefs.KEY_FOLDER, folder.toString()).apply()
@@ -215,11 +218,47 @@ class PlaybackService : MediaSessionService() {
             index.coerceAtLeast(0),
             if (index >= 0) currentPos.coerceAtLeast(0) else 0L
         )
-        applySongKey()
+        applyModeParams()
         player.prepare()
         saveState()
         PlayerWidget.updateAll(this)
         floating?.refresh()
+    }
+
+    /** 音楽モード：選んだアルバムなどを読み込み、index の曲から再生する（途中まで聴いた曲は続きから） */
+    fun loadMusic(source: String, label: String, newTracks: List<Track>, index: Int) {
+        if (newTracks.isEmpty()) return
+        tracks = newTracks
+        Prefs.get(this).edit()
+            .putString(Prefs.KEY_MUSIC_SOURCE, source)
+            .putString(Prefs.KEY_MUSIC_SOURCE_NAME, label)
+            .apply()
+        val i = index.coerceIn(0, newTracks.size - 1)
+        val start = Prefs.getSongPosition(this, newTracks[i].uri.toString())
+        player.setMediaItems(newTracks.map { it.toMediaItem() }, i, start)
+        applyModeParams()
+        player.prepare()
+        player.play()
+        saveState()
+        PlayerWidget.updateAll(this)
+        floating?.refresh()
+    }
+
+    /** ラジオ ⇄ 音楽 の切り替え。今のモードの曲・位置を保存してから、もう一方の続きを読み込む */
+    fun switchMode(toMusic: Boolean) {
+        if (Prefs.isMusic(this) == toMusic) return
+        saveState(sync = true)
+        player.pause()
+        Prefs.get(this).edit()
+            .putString(Prefs.KEY_MODE, if (toMusic) Prefs.MODE_MUSIC else Prefs.MODE_RADIO)
+            .commit()
+        tracks = emptyList()
+        player.clearMediaItems()
+        restoreState()
+        applyModeParams()
+        PlayerWidget.updateAll(this)
+        floating?.refresh()
+        floating?.onStateChanged()
     }
 
     /** 削除したファイルを再生リストから外す */
@@ -231,7 +270,7 @@ class PlaybackService : MediaSessionService() {
         tracks = tracks.filter { it.uri.toString() !in uris }
         uris.forEach { Prefs.setSongPosition(this, it, 0L) }
         if (player.mediaItemCount == 0) {
-            Prefs.get(this).edit().remove(Prefs.KEY_CURRENT).remove(Prefs.KEY_TITLE).apply()
+            Prefs.get(this).edit().remove(Prefs.keyCurrent(this)).remove(Prefs.keyTitle(this)).apply()
         } else {
             saveState()
         }
@@ -296,22 +335,29 @@ class PlaybackService : MediaSessionService() {
     // ---- キー（曲ごと） ----
 
     /** 今の曲に保存されているキー（半音）。原曲キーなら 0 */
-    fun currentKey(): Int = Prefs.getSongKey(this, player.currentMediaItem?.mediaId)
+    fun currentKey(): Int =
+        if (!Prefs.isMusic(this)) 0 else Prefs.getSongKey(this, player.currentMediaItem?.mediaId)
 
     /** 曲のキーを半音単位で上げ下げして、その曲に保存する */
     fun changeKey(delta: Int) = setKey(currentKey() + delta)
 
     fun setKey(semitones: Int) {
         val id = player.currentMediaItem?.mediaId ?: return
+        if (!Prefs.isMusic(this)) return
         Prefs.setSongKey(this, id, semitones.coerceIn(MIN_KEY, MAX_KEY))
-        applySongKey()
+        applyModeParams()
     }
 
-    /** 今の曲の保存済みキーを再生に反映（速度はそのまま） */
-    private fun applySongKey() {
+    /**
+     * モードに合わせて速度とキーを反映する。
+     * ラジオ：保存した速度・原曲キー ／ 音楽：等速・曲ごとのキー
+     */
+    private fun applyModeParams() {
+        val music = Prefs.isMusic(this)
+        val speed = if (music) 1f else Prefs.get(this).getFloat(Prefs.KEY_SPEED, 1f)
         val pitch = pitchOf(currentKey())
         val now = player.playbackParameters
-        if (now.pitch != pitch) player.playbackParameters = PlaybackParameters(now.speed, pitch)
+        if (now.speed != speed || now.pitch != pitch) player.playbackParameters = PlaybackParameters(speed, pitch)
     }
 
     fun currentTitle(): String? = player.currentMediaItem?.mediaMetadata?.title?.toString()
@@ -335,9 +381,9 @@ class PlaybackService : MediaSessionService() {
         val item = player.currentMediaItem ?: return
         saveSongPosition(item)
         val e = Prefs.get(this).edit()
-            .putString(Prefs.KEY_CURRENT, item.mediaId)
-            .putString(Prefs.KEY_TITLE, item.mediaMetadata.title?.toString())
-            .putLong(Prefs.KEY_POSITION, player.currentPosition.coerceAtLeast(0))
+            .putString(Prefs.keyCurrent(this), item.mediaId)
+            .putString(Prefs.keyTitle(this), item.mediaMetadata.title?.toString())
+            .putLong(Prefs.keyPosition(this), player.currentPosition.coerceAtLeast(0))
         if (sync) e.commit() else e.apply()
     }
 
@@ -352,20 +398,25 @@ class PlaybackService : MediaSessionService() {
 
     private fun restoreState() {
         val prefs = Prefs.get(this)
-        player.setPlaybackSpeed(prefs.getFloat(Prefs.KEY_SPEED, 1f))
-        val folder = prefs.getString(Prefs.KEY_FOLDER, null) ?: return
+        applyModeParams()
         val found = try {
-            TrackScanner.scan(this, Uri.parse(folder))
+            if (Prefs.isMusic(this)) {
+                val source = prefs.getString(Prefs.KEY_MUSIC_SOURCE, null) ?: return
+                MusicLibrary.songs(this, source)
+            } else {
+                val folder = prefs.getString(Prefs.KEY_FOLDER, null) ?: return
+                TrackScanner.scan(this, Uri.parse(folder))
+            }
         } catch (e: Exception) {
             emptyList()
         }
         if (found.isEmpty()) return
         tracks = found
-        val current = prefs.getString(Prefs.KEY_CURRENT, null)
+        val current = prefs.getString(Prefs.keyCurrent(this), null)
         val index = found.indexOfFirst { it.uri.toString() == current }
-        val position = if (index >= 0) prefs.getLong(Prefs.KEY_POSITION, 0L) else 0L
+        val position = if (index >= 0) prefs.getLong(Prefs.keyPosition(this), 0L) else 0L
         player.setMediaItems(found.map { it.toMediaItem() }, index.coerceAtLeast(0), position)
-        applySongKey()
+        applyModeParams()
         player.prepare()
     }
 

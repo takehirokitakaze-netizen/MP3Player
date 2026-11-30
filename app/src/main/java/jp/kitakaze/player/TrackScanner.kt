@@ -6,12 +6,16 @@ import android.provider.DocumentsContract
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 
-data class Track(val uri: Uri, val name: String, val sortKey: String) {
+data class Track(val uri: Uri, val name: String, val sortKey: String, val artist: String = "") {
     fun toMediaItem(): MediaItem =
         MediaItem.Builder()
             .setMediaId(uri.toString())
             .setUri(uri)
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(name).build())
+            .setMediaMetadata(
+                MediaMetadata.Builder().setTitle(name)
+                    .apply { if (artist.isNotEmpty()) setArtist(artist) }
+                    .build()
+            )
             .build()
 }
 
