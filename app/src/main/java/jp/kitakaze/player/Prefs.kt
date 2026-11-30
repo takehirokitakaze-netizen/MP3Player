@@ -15,6 +15,18 @@ object Prefs {
     const val KEY_FLOAT_X = "float_x"
     const val KEY_FLOAT_Y = "float_y"
 
+    /** 曲ごとの再生位置（ミリ秒）。途中で別の曲に移っても、戻った時に続きから再生する */
+    private const val SONG_POS_PREFIX = "pos_"
+
+    fun getSongPosition(context: Context, mediaId: String): Long =
+        get(context).getLong(SONG_POS_PREFIX + mediaId, 0L)
+
+    fun setSongPosition(context: Context, mediaId: String, ms: Long) {
+        val e = get(context).edit()
+        if (ms <= 0L) e.remove(SONG_POS_PREFIX + mediaId) else e.putLong(SONG_POS_PREFIX + mediaId, ms)
+        e.apply()
+    }
+
     /** 曲ごとのキー（半音単位）。曲のURIごとに別々に保存する */
     private const val KEY_PITCH_PREFIX = "key_"
 

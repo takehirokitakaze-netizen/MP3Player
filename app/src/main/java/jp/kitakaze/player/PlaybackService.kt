@@ -82,6 +82,7 @@ class PlaybackService : MediaSessionService() {
         override fun onPositionDiscontinuity(
             oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int
         ) {
+            handleSongChange(oldPosition, newPosition, reason)
             saveState()
             PlayerWidget.updateAll(this@PlaybackService)
         }
@@ -228,6 +229,7 @@ class PlaybackService : MediaSessionService() {
             if (player.getMediaItemAt(i).mediaId in uris) player.removeMediaItem(i)
         }
         tracks = tracks.filter { it.uri.toString() !in uris }
+        uris.forEach { Prefs.setSongPosition(this, it, 0L) }
         if (player.mediaItemCount == 0) {
             Prefs.get(this).edit().remove(Prefs.KEY_CURRENT).remove(Prefs.KEY_TITLE).apply()
         } else {
@@ -256,6 +258,39 @@ class PlaybackService : MediaSessionService() {
         val duration = player.duration
         if (duration == C.TIME_UNSET || duration <= 0) return
         player.seekTo((duration * fraction.coerceIn(0f, 1f)).toLong())
+    }
+
+    // ---- 曲ごとの再生位置 ----
+
+    /** 曲の終わりからこの時間以内で離れた場合は「聴き終わった」として、次は最初から */
+    private val END_MARGIN_MS = 5_000L
+
+    /**
+     * 別の曲に移った時：前の曲の位置を保存し、移った先の曲に保存位置があればそこから再生する。
+     * 最後まで聴き終わって次の曲に進んだ場合は、前の曲の保存位置を消す（次は最初から）。
+     */
+    private fun handleSongChange(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+        if (old.mediaItemIndex == new.mediaItemIndex) return // 同じ曲の中でのシーク
+        val oldId = old.mediaItem?.mediaId
+        if (oldId != null) {
+            if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
+                Prefs.setSongPosition(this, oldId, 0L)
+            } else {
+                Prefs.setSongPosition(this, oldId, old.positionMs)
+            }
+        }
+        val newId = new.mediaItem?.mediaId ?: return
+        if (new.positionMs > 1_000L) return // 位置を指定して移った場合はそのまま
+        val saved = Prefs.getSongPosition(this, newId)
+        if (saved > 0L) player.seekTo(saved)
+    }
+
+    /** 今の曲の位置を曲ごとの記録にも残す（終わり際なら消す） */
+    private fun saveSongPosition(item: MediaItem) {
+        val pos = player.currentPosition
+        val duration = player.duration
+        val nearEnd = duration != C.TIME_UNSET && duration > 0 && pos >= duration - END_MARGIN_MS
+        Prefs.setSongPosition(this, item.mediaId, if (nearEnd) 0L else pos)
     }
 
     // ---- キー（曲ごと） ----
@@ -298,6 +333,7 @@ class PlaybackService : MediaSessionService() {
     private fun saveState(sync: Boolean = false) {
         if (!::player.isInitialized) return
         val item = player.currentMediaItem ?: return
+        saveSongPosition(item)
         val e = Prefs.get(this).edit()
             .putString(Prefs.KEY_CURRENT, item.mediaId)
             .putString(Prefs.KEY_TITLE, item.mediaMetadata.title?.toString())
