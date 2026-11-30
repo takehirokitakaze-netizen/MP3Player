@@ -42,8 +42,11 @@ class MainActivity : Activity() {
     private lateinit var timeView: TextView
     private lateinit var seekBar: SeekBar
     private lateinit var playButton: Button
-    private lateinit var speedView: TextView
-    private lateinit var keyView: TextView
+    private lateinit var adjustButton: Button
+    // 調整の小窓を開いている間だけ使う
+    private var adjustDialog: AlertDialog? = null
+    private var speedView: TextView? = null
+    private var keyView: TextView? = null
     private var shownKeys: List<Int>? = null
     private lateinit var listView: ListView
     private lateinit var selectionBar: View
@@ -75,8 +78,7 @@ class MainActivity : Activity() {
         timeView = findViewById(R.id.time)
         seekBar = findViewById(R.id.seek)
         playButton = findViewById(R.id.btn_play)
-        speedView = findViewById(R.id.speed)
-        keyView = findViewById(R.id.key)
+        adjustButton = findViewById(R.id.btn_adjust)
         listView = findViewById(R.id.list)
         selectionBar = findViewById(R.id.selection_bar)
         deleteButton = findViewById(R.id.btn_sel_delete)
@@ -101,17 +103,7 @@ class MainActivity : Activity() {
             else Toast.makeText(this, "最後の曲です", Toast.LENGTH_SHORT).show()
         }
 
-        findViewById<Button>(R.id.btn_speed_down).setOnClickListener { changeSpeed(-0.05f) }
-        findViewById<Button>(R.id.btn_speed_up).setOnClickListener { changeSpeed(0.05f) }
-        findViewById<Button>(R.id.btn_speed_reset).setOnClickListener { setSpeed(1.0f) }
-
-        // キーは曲ごとに保存される（次にその曲が流れた時も同じキー）
-        findViewById<Button>(R.id.btn_key_down).setOnClickListener { changeKey(-1) }
-        findViewById<Button>(R.id.btn_key_up).setOnClickListener { changeKey(+1) }
-        findViewById<Button>(R.id.btn_key_reset).setOnClickListener {
-            PlaybackService.instance?.setKey(0)
-            refreshUi()
-        }
+        adjustButton.setOnClickListener { showAdjustDialog() }
 
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
@@ -159,6 +151,7 @@ class MainActivity : Activity() {
             val c = try { future.get() } catch (e: Exception) { return@addListener }
             controller = c
             c.addListener(playerListener)
+            PlaybackService.instance?.ensureLoaded()
             refreshUi()
         }, ContextCompat.getMainExecutor(this))
         handler.post(ticker)
@@ -172,6 +165,7 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        adjustDialog?.dismiss()
         handler.removeCallbacks(ticker)
         controller?.removeListener(playerListener)
         controller = null
@@ -205,7 +199,6 @@ class MainActivity : Activity() {
 
         Prefs.get(this).edit()
             .putString(Prefs.KEY_FOLDER, uri.toString())
-            .remove(Prefs.KEY_CURRENT)
             .apply()
 
         Toast.makeText(this, "読み込み中…", Toast.LENGTH_SHORT).show()
@@ -256,6 +249,34 @@ class MainActivity : Activity() {
         // 0.05刻みに丸める（浮動小数の誤差対策）
         val rounded = ((value * 20f).roundToInt() / 20f).coerceIn(MIN_SPEED, MAX_SPEED)
         c.setPlaybackSpeed(rounded)
+    }
+
+    /** 速度とキーの調整用の小窓。「閉じる」で元の画面に戻る */
+    private fun showAdjustDialog() {
+        if (adjustDialog?.isShowing == true) return
+        val view = layoutInflater.inflate(R.layout.dialog_adjust, null)
+        speedView = view.findViewById(R.id.speed)
+        keyView = view.findViewById(R.id.key)
+        view.findViewById<Button>(R.id.btn_speed_down).setOnClickListener { changeSpeed(-0.05f) }
+        view.findViewById<Button>(R.id.btn_speed_up).setOnClickListener { changeSpeed(0.05f) }
+        view.findViewById<Button>(R.id.btn_speed_reset).setOnClickListener { setSpeed(1.0f) }
+        // キーは曲ごとに保存される（次にその曲が流れた時も同じキー）
+        view.findViewById<Button>(R.id.btn_key_down).setOnClickListener { changeKey(-1) }
+        view.findViewById<Button>(R.id.btn_key_up).setOnClickListener { changeKey(+1) }
+        view.findViewById<Button>(R.id.btn_key_reset).setOnClickListener {
+            PlaybackService.instance?.setKey(0)
+            refreshUi()
+        }
+        adjustDialog = AlertDialog.Builder(this)
+            .setView(view)
+            .setPositiveButton("閉じる", null)
+            .setOnDismissListener {
+                adjustDialog = null
+                speedView = null
+                keyView = null
+            }
+            .show()
+        refreshUi()
     }
 
     private fun changeKey(delta: Int) {
@@ -436,8 +457,11 @@ class MainActivity : Activity() {
         val c = controller ?: return
         titleView.text = c.currentMediaItem?.mediaMetadata?.title ?: "「フォルダを選ぶ」から音声のあるフォルダを選んでください"
         playButton.text = if (c.isPlaying) "❚❚" else "▶"
-        speedView.text = String.format(Locale.US, "%.2f倍", c.playbackParameters.speed)
-        keyView.text = keyLabel(PlaybackService.instance?.currentKey() ?: 0)
+        val speedText = String.format(Locale.US, "%.2f倍", c.playbackParameters.speed)
+        val keyText = keyLabel(PlaybackService.instance?.currentKey() ?: 0)
+        adjustButton.text = "速度・キー調整（$speedText／$keyText）"
+        speedView?.text = speedText
+        keyView?.text = keyText
 
         if (!selectionMode) {
             val tracks = PlaybackService.instance?.tracks ?: emptyList()

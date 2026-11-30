@@ -99,71 +99,14 @@
             android:text="⏭\n次の曲" />
     </LinearLayout>
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <Button
-            android:id="@+id/btn_speed_down"
-            style="@style/BigButton"
-            android:text="－0.05" />
-
-        <TextView
-            android:id="@+id/speed"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1.2"
-            android:gravity="center"
-            android:text="1.00倍"
-            android:textSize="22sp"
-            android:textStyle="bold" />
-
-        <Button
-            android:id="@+id/btn_speed_up"
-            style="@style/BigButton"
-            android:text="＋0.05" />
-
-        <Button
-            android:id="@+id/btn_speed_reset"
-            style="@style/BigButton"
-            android:text="1.00に\n戻す" />
-    </LinearLayout>
-
-    <LinearLayout
+    <Button
+        android:id="@+id/btn_adjust"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <Button
-            android:id="@+id/btn_key_down"
-            style="@style/BigButton"
-            android:text="♭\nキー下げ" />
-
-        <TextView
-            android:id="@+id/key"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1.2"
-            android:gravity="center"
-            android:text="原曲キー"
-            android:textSize="20sp"
-            android:textStyle="bold" />
-
-        <Button
-            android:id="@+id/btn_key_up"
-            style="@style/BigButton"
-            android:text="♯\nキー上げ" />
-
-        <Button
-            android:id="@+id/btn_key_reset"
-            style="@style/BigButton"
-            android:text="原曲に\n戻す" />
-    </LinearLayout>
+        android:textAllCaps="false"
+        android:textSize="14sp"
+        android:text="速度・キー調整（1.00倍／原曲キー）" />
 
     <ListView
         android:id="@+id/list"

@@ -66,7 +66,7 @@ class PlaybackService : MediaSessionService() {
     private val periodicSave = object : Runnable {
         override fun run() {
             saveState()
-            handler.postDelayed(this, 10_000)
+            handler.postDelayed(this, 5_000)
         }
     }
 
@@ -82,6 +82,7 @@ class PlaybackService : MediaSessionService() {
         override fun onPositionDiscontinuity(
             oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int
         ) {
+            saveState()
             PlayerWidget.updateAll(this@PlaybackService)
         }
 
@@ -93,10 +94,10 @@ class PlaybackService : MediaSessionService() {
             handler.removeCallbacks(periodicSave)
             handler.removeCallbacks(widgetTicker)
             if (isPlaying) {
-                handler.postDelayed(periodicSave, 10_000)
+                handler.postDelayed(periodicSave, 5_000)
                 handler.postDelayed(widgetTicker, 5_000)
             } else {
-                saveState()
+                saveState(sync = true)
             }
             PlayerWidget.updateAll(this@PlaybackService)
             floating?.onStateChanged()
@@ -179,14 +180,14 @@ class PlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         // 履歴からアプリを消しても再生は止めない（終了はアプリ内の「終了」ボタンで）
-        saveState()
+        saveState(sync = true)
     }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         floating?.hideAll()
         floating = null
-        saveState()
+        saveState(sync = true)
         session?.run {
             player.release()
             release()
@@ -200,9 +201,19 @@ class PlaybackService : MediaSessionService() {
     // ---- 操作 ----
 
     fun loadFolder(folder: Uri, newTracks: List<Track>) {
+        // フォルダを選び直しても（新しいファイルを足した時など）、今の曲があればその位置から続ける
+        val prefs = Prefs.get(this)
+        val currentId = player.currentMediaItem?.mediaId ?: prefs.getString(Prefs.KEY_CURRENT, null)
+        val currentPos = if (player.currentMediaItem != null) player.currentPosition
+            else prefs.getLong(Prefs.KEY_POSITION, 0L)
+        val index = newTracks.indexOfFirst { it.uri.toString() == currentId }
         tracks = newTracks
-        Prefs.get(this).edit().putString(Prefs.KEY_FOLDER, folder.toString()).apply()
-        player.setMediaItems(newTracks.map { it.toMediaItem() }, 0, 0L)
+        prefs.edit().putString(Prefs.KEY_FOLDER, folder.toString()).apply()
+        player.setMediaItems(
+            newTracks.map { it.toMediaItem() },
+            index.coerceAtLeast(0),
+            if (index >= 0) currentPos.coerceAtLeast(0) else 0L
+        )
         applySongKey()
         player.prepare()
         saveState()
@@ -271,7 +282,7 @@ class PlaybackService : MediaSessionService() {
     fun currentTitle(): String? = player.currentMediaItem?.mediaMetadata?.title?.toString()
 
     fun exitApp() {
-        saveState()
+        saveState(sync = true)
         floating?.hideAll()
         exiting = true
         player.pause()
@@ -283,14 +294,24 @@ class PlaybackService : MediaSessionService() {
 
     // ---- 状態の保存・復元 ----
 
-    private fun saveState() {
+    /** sync = true の時は、その場でディスクに書き終えてから戻る（直後に止められても消えない） */
+    private fun saveState(sync: Boolean = false) {
         if (!::player.isInitialized) return
         val item = player.currentMediaItem ?: return
-        Prefs.get(this).edit()
+        val e = Prefs.get(this).edit()
             .putString(Prefs.KEY_CURRENT, item.mediaId)
             .putString(Prefs.KEY_TITLE, item.mediaMetadata.title?.toString())
             .putLong(Prefs.KEY_POSITION, player.currentPosition.coerceAtLeast(0))
-            .apply()
+        if (sync) e.commit() else e.apply()
+    }
+
+    /** 起動時にフォルダが読めなかった場合など、曲が空なら読み込み直す */
+    fun ensureLoaded() {
+        if (player.mediaItemCount == 0) {
+            restoreState()
+            PlayerWidget.updateAll(this)
+            floating?.refresh()
+        }
     }
 
     private fun restoreState() {
