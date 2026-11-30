@@ -1,6 +1,7 @@
 package jp.kitakaze.player
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -254,6 +255,16 @@ class FloatingControls(private val service: PlaybackService) {
             }
         }
 
+    private fun openAppScreen() {
+        closeMenu()
+        try {
+            service.startActivity(
+                Intent(service, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            )
+        } catch (_: Exception) { }
+    }
+
     private fun infoViews(container: LinearLayout) {
         val title = TextView(service).apply {
             setTextColor(Color.WHITE)
@@ -266,6 +277,10 @@ class FloatingControls(private val service: PlaybackService) {
             textSize = 13f
             setPadding(0, dp(2), 0, 0)
         }
+        // 曲名・時間の部分をタップしたらアプリの画面を開く
+        val openApp = View.OnClickListener { openAppScreen() }
+        title.setOnClickListener(openApp)
+        time.setOnClickListener(openApp)
         container.addView(title)
         container.addView(time)
         menuTitle = title
