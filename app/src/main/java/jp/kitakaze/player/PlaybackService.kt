@@ -225,15 +225,20 @@ class PlaybackService : MediaSessionService() {
         floating?.refresh()
     }
 
-    /** 音楽モード：選んだアルバムなどを読み込み、index の曲から再生する（途中まで聴いた曲は続きから） */
-    fun loadMusic(source: String, label: String, newTracks: List<Track>, index: Int) {
+    /**
+     * 音楽モード：選んだアルバムなどを読み込み、index の曲から再生する（途中まで聴いた曲は続きから）。
+     * shuffle = true の時は、ランダムな曲から始めて、以降もランダムな順番で再生する。
+     */
+    fun loadMusic(source: String, label: String, newTracks: List<Track>, index: Int, shuffle: Boolean = false) {
         if (newTracks.isEmpty()) return
         tracks = newTracks
         Prefs.get(this).edit()
             .putString(Prefs.KEY_MUSIC_SOURCE, source)
             .putString(Prefs.KEY_MUSIC_SOURCE_NAME, label)
+            .putBoolean(Prefs.KEY_MUSIC_SHUFFLE, shuffle)
             .apply()
-        val i = index.coerceIn(0, newTracks.size - 1)
+        player.shuffleModeEnabled = shuffle
+        val i = if (shuffle) newTracks.indices.random() else index.coerceIn(0, newTracks.size - 1)
         val start = Prefs.getSongPosition(this, newTracks[i].uri.toString())
         player.setMediaItems(newTracks.map { it.toMediaItem() }, i, start)
         applyModeParams()
@@ -253,6 +258,7 @@ class PlaybackService : MediaSessionService() {
             .putString(Prefs.KEY_MODE, if (toMusic) Prefs.MODE_MUSIC else Prefs.MODE_RADIO)
             .commit()
         tracks = emptyList()
+        player.shuffleModeEnabled = false
         player.clearMediaItems()
         restoreState()
         applyModeParams()
@@ -415,6 +421,8 @@ class PlaybackService : MediaSessionService() {
         val current = prefs.getString(Prefs.keyCurrent(this), null)
         val index = found.indexOfFirst { it.uri.toString() == current }
         val position = if (index >= 0) prefs.getLong(Prefs.keyPosition(this), 0L) else 0L
+        // シャッフルは音楽モードの時だけ
+        player.shuffleModeEnabled = Prefs.isMusic(this) && prefs.getBoolean(Prefs.KEY_MUSIC_SHUFFLE, false)
         player.setMediaItems(found.map { it.toMediaItem() }, index.coerceAtLeast(0), position)
         applyModeParams()
         player.prepare()

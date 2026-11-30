@@ -14,11 +14,18 @@ import android.provider.MediaStore
 object MusicLibrary {
 
     data class Artist(val name: String, val count: Int)
-    data class Album(val id: Long, val name: String, val artist: String, val count: Int)
+    /** source：このアルバムを再生する時に使う文字列 */
+    data class Album(val source: String, val name: String, val artist: String, val count: Int)
 
     const val SOURCE_ALL = "all"
+    private const val SEP = "\u0001"
     fun artistSource(name: String) = "artist:$name"
-    fun albumSource(id: Long) = "album:$id"
+
+    /*
+     * アルバムは「アルバム名＋アーティスト」でまとめる。
+     * （Androidの番号は入っているフォルダが違うと別アルバムになるため、番号は使わない）
+     */
+    private fun norm(s: String) = s.trim().lowercase()
 
     val permission: String =
         if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
@@ -28,9 +35,11 @@ object MusicLibrary {
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
     private data class Song(
-        val id: Long, val title: String, val artist: String,
+        val id: Long, val title: String, val artist: String, val albumArtist: String,
         val albumId: Long, val album: String, val track: Int
-    )
+    ) {
+        val albumKey get() = norm(album) + SEP + norm(albumArtist)
+    }
 
     private fun clean(s: String?, fallback: String): String =
         if (s.isNullOrBlank() || s == MediaStore.UNKNOWN_STRING) fallback else s
@@ -38,15 +47,17 @@ object MusicLibrary {
     private fun allSongs(context: Context): List<Song> {
         if (!hasPermission(context)) return emptyList()
         val out = mutableListOf<Song>()
-        val projection = arrayOf(
+        val projection = listOfNotNull(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.ALBUM_ID,
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.TRACK,
-            MediaStore.Audio.Media.DISPLAY_NAME
-        )
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            // アルバムアーティスト（Android 11以上。無い曲はアーティストで代用）
+            if (Build.VERSION.SDK_INT >= 30) MediaStore.Audio.Media.ALBUM_ARTIST else null
+        ).toTypedArray()
         try {
             context.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, projection,
@@ -54,10 +65,12 @@ object MusicLibrary {
             )?.use { c ->
                 while (c.moveToNext()) {
                     val fileName = c.getString(6) ?: ""
+                    val artist = clean(c.getString(2), "（アーティスト不明）")
                     out += Song(
                         id = c.getLong(0),
                         title = clean(c.getString(1), fileName.substringBeforeLast('.')),
-                        artist = clean(c.getString(2), "（アーティスト不明）"),
+                        artist = artist,
+                        albumArtist = clean(if (c.columnCount > 7) c.getString(7) else null, artist),
                         albumId = c.getLong(3),
                         album = clean(c.getString(4), "（アルバム不明）"),
                         track = c.getInt(5)
@@ -77,26 +90,41 @@ object MusicLibrary {
             .map { (name, songs) -> Artist(name, songs.size) }
             .sortedWith(compareBy<Artist, String>(byName) { it.name })
 
-    /** artist を指定すると、そのアーティストの曲が入っているアルバムだけ */
+    /**
+     * artist が null なら全アルバム（アルバム名＋アルバムアーティストでまとめる）。
+     * artist を指定すると、そのアーティストの曲をアルバム名だけでまとめる。
+     */
     fun albums(context: Context, artist: String? = null): List<Album> {
         val songs = allSongs(context)
-        val wanted = if (artist == null) null else songs.filter { it.artist == artist }.map { it.albumId }.toSet()
-        return songs.filter { wanted == null || it.albumId in wanted }
-            .groupBy { it.albumId }
-            .map { (id, list) ->
-                val artists = list.map { it.artist }.distinct()
-                Album(id, list.first().album, if (artists.size == 1) artists[0] else "いろいろなアーティスト", list.size)
+        val grouped = if (artist == null) {
+            songs.groupBy { it.albumKey }.map { (key, list) ->
+                Album("albumkey:$key", list.first().album, list.first().albumArtist, list.size)
             }
-            .sortedWith(compareBy<Album, String>(byName) { it.name })
+        } else {
+            songs.filter { it.artist == artist }.groupBy { norm(it.album) }.map { (name, list) ->
+                Album("artistalbum:$artist$SEP$name", list.first().album, artist, list.size)
+            }
+        }
+        return grouped.sortedWith(compareBy<Album, String>(byName) { it.name })
     }
 
     /** source に当てはまる曲を、再生する順番で */
     fun songs(context: Context, source: String): List<Track> {
         val all = allSongs(context)
+        val inAlbumOrder = compareBy<Song>({ it.track }, { it.title })
         val picked = when {
-            source.startsWith("album:") -> {
+            source.startsWith("albumkey:") -> {
+                val key = source.removePrefix("albumkey:")
+                all.filter { it.albumKey == key }.sortedWith(inAlbumOrder)
+            }
+            source.startsWith("artistalbum:") -> {
+                val (artist, name) = source.removePrefix("artistalbum:").split(SEP, limit = 2)
+                    .let { it[0] to it.getOrElse(1) { "" } }
+                all.filter { it.artist == artist && norm(it.album) == name }.sortedWith(inAlbumOrder)
+            }
+            source.startsWith("album:") -> { // 以前の保存形式（番号）
                 val id = source.removePrefix("album:").toLongOrNull()
-                all.filter { it.albumId == id }.sortedWith(compareBy<Song>({ it.track }, { it.title }))
+                all.filter { it.albumId == id }.sortedWith(inAlbumOrder)
             }
             source.startsWith("artist:") -> {
                 val name = source.removePrefix("artist:")

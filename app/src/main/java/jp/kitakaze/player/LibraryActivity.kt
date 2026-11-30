@@ -90,24 +90,33 @@ class LibraryActivity : Activity() {
         if (reset) stack.clear()
         val albums = MusicLibrary.albums(this, artist)
         val rows = mutableListOf<String>()
-        if (artist != null) rows += "▶ このアーティストの全曲"
+        if (artist != null) {
+            rows += "▶ このアーティストの全曲"
+            rows += "🔀 このアーティストの全曲をシャッフル再生"
+        }
         rows += albums.map {
             if (artist == null) "${it.name}\n${it.artist}（${it.count}曲）" else "${it.name}（${it.count}曲）"
         }
-        val offset = if (artist != null) 1 else 0
+        val offset = if (artist != null) 2 else 0
         push(Page(artist ?: "アルバム（${albums.size}）", rows) { i ->
-            if (artist != null && i == 0) {
-                showSongs(MusicLibrary.artistSource(artist), artist)
-            } else {
-                val album = albums[i - offset]
-                showSongs(MusicLibrary.albumSource(album.id), album.name)
+            when {
+                artist != null && i == 0 -> showSongs(MusicLibrary.artistSource(artist), artist)
+                artist != null && i == 1 -> {
+                    val source = MusicLibrary.artistSource(artist)
+                    val songs = MusicLibrary.songs(this, source)
+                    if (songs.isNotEmpty()) play(source, artist, songs, 0, shuffle = true)
+                }
+                else -> {
+                    val album = albums[i - offset]
+                    showSongs(album.source, album.name)
+                }
             }
         })
     }
 
     private fun showSongs(source: String, label: String) {
         val songs = MusicLibrary.songs(this, source)
-        val rows = listOf("▶ 最初から順に再生（${songs.size}曲）") +
+        val rows = listOf("▶ 最初から順に再生（${songs.size}曲）", "🔀 シャッフル再生") +
             songs.mapIndexed { i, t ->
                 val k = Prefs.getSongKey(this, t.uri.toString())
                 val key = when {
@@ -118,17 +127,23 @@ class LibraryActivity : Activity() {
                 "${i + 1}. ${t.name}$key"
             }
         push(Page(label, rows) { i ->
-            if (songs.isNotEmpty()) play(source, label, songs, if (i == 0) 0 else i - 1)
+            when {
+                songs.isEmpty() -> Unit
+                i == 0 -> play(source, label, songs, 0)
+                i == 1 -> play(source, label, songs, 0, shuffle = true)
+                else -> play(source, label, songs, i - 2)
+            }
         })
     }
 
-    private fun play(source: String, label: String, songs: List<Track>, index: Int) {
+    private fun play(source: String, label: String, songs: List<Track>, index: Int, shuffle: Boolean = false) {
         val service = PlaybackService.instance
         if (service == null) {
             Toast.makeText(this, "プレーヤーが起動していません。もう一度お試しください", Toast.LENGTH_SHORT).show()
             return
         }
-        service.loadMusic(source, label, songs, index)
+        service.loadMusic(source, label, songs, index, shuffle)
+        if (shuffle) Toast.makeText(this, "シャッフル再生します", Toast.LENGTH_SHORT).show()
         finish()
     }
 }

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 速度・キーの調整用の小窓。ラジオモードは速度の部分だけ、音楽モードはキーの部分だけを表示 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -14,13 +15,14 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="再生速度（全曲共通）"
+            android:text="再生速度"
             android:textSize="14sp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
+            android:baselineAligned="false"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
@@ -28,15 +30,8 @@
                 android:id="@+id/btn_speed_down"
                 style="@style/BigButton"
                 android:text="－0.05" />
-    </LinearLayout>
 
-    <LinearLayout
-        android:id="@+id/section_key"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical">
-
-        <TextView
+            <TextView
                 android:id="@+id/speed"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
@@ -56,17 +51,25 @@
                 style="@style/BigButton"
                 android:text="1.00に\n戻す" />
         </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/section_key"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-                        android:text="キー（この曲だけに記憶）"
+            android:text="キー（この曲だけに記憶）"
             android:textSize="14sp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="8dp"
+            android:baselineAligned="false"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
