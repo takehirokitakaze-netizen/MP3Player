@@ -62,7 +62,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="キー（この曲だけに記憶）"
+            android:text="キー（全曲共通）"
             android:textSize="14sp" />
 
         <LinearLayout

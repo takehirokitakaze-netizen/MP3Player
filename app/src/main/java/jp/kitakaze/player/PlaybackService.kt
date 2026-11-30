@@ -338,19 +338,18 @@ class PlaybackService : MediaSessionService() {
         Prefs.setSongPosition(this, item.mediaId, if (nearEnd) 0L else pos)
     }
 
-    // ---- キー（曲ごと） ----
+    // ---- キー（音楽モード・全曲共通） ----
 
-    /** 今の曲に保存されているキー（半音）。原曲キーなら 0 */
+    /** 今のキー（半音）。原曲キーなら 0。ラジオモードは常に 0 */
     fun currentKey(): Int =
-        if (!Prefs.isMusic(this)) 0 else Prefs.getSongKey(this, player.currentMediaItem?.mediaId)
+        if (!Prefs.isMusic(this)) 0 else Prefs.get(this).getInt(Prefs.KEY_MUSIC_KEY, 0)
 
-    /** 曲のキーを半音単位で上げ下げして、その曲に保存する */
+    /** キーを半音単位で上げ下げする。一度決めたら以後の曲もすべて同じキー */
     fun changeKey(delta: Int) = setKey(currentKey() + delta)
 
     fun setKey(semitones: Int) {
-        val id = player.currentMediaItem?.mediaId ?: return
         if (!Prefs.isMusic(this)) return
-        Prefs.setSongKey(this, id, semitones.coerceIn(MIN_KEY, MAX_KEY))
+        Prefs.get(this).edit().putInt(Prefs.KEY_MUSIC_KEY, semitones.coerceIn(MIN_KEY, MAX_KEY)).apply()
         applyModeParams()
     }
 

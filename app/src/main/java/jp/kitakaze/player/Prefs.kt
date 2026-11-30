@@ -23,6 +23,7 @@ object Prefs {
     const val KEY_MUSIC_SOURCE = "m_source"        // 音楽モードで選んだ範囲（全曲／アーティスト／アルバム）
     const val KEY_MUSIC_SOURCE_NAME = "m_source_name"
     const val KEY_MUSIC_SHUFFLE = "m_shuffle"      // 音楽モードでシャッフル再生中か
+    const val KEY_MUSIC_KEY = "m_key"              // 音楽モードのキー（半音）。全曲共通
 
     fun isMusic(context: Context): Boolean =
         get(context).getString(KEY_MODE, MODE_RADIO) == MODE_MUSIC

@@ -526,7 +526,7 @@ class MainActivity : Activity() {
 
         if (!selectionMode) {
             val tracks = PlaybackService.instance?.tracks ?: emptyList()
-            val keys = tracks.map { if (music) Prefs.getSongKey(this, it.uri.toString()) else 0 }
+            val keys = tracks.map { 0 } // キーは全曲共通なので、一覧には出さない
             if (tracks !== shownTracks || keys != shownKeys) {
                 shownTracks = tracks
                 shownKeys = keys

@@ -117,15 +117,7 @@ class LibraryActivity : Activity() {
     private fun showSongs(source: String, label: String) {
         val songs = MusicLibrary.songs(this, source)
         val rows = listOf("▶ 最初から順に再生（${songs.size}曲）", "🔀 シャッフル再生") +
-            songs.mapIndexed { i, t ->
-                val k = Prefs.getSongKey(this, t.uri.toString())
-                val key = when {
-                    k > 0 -> "　［+$k］"
-                    k < 0 -> "　［$k］"
-                    else -> ""
-                }
-                "${i + 1}. ${t.name}$key"
-            }
+            songs.mapIndexed { i, t -> "${i + 1}. ${t.name}" }
         push(Page(label, rows) { i ->
             when {
                 songs.isEmpty() -> Unit
