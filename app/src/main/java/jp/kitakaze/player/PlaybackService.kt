@@ -265,7 +265,7 @@ class PlaybackService : MediaSessionService() {
     private fun applySongKey() {
         val pitch = pitchOf(currentKey())
         val now = player.playbackParameters
-        if (now.pitch != pitch) player.playbackParameters = now.withPitch(pitch)
+        if (now.pitch != pitch) player.playbackParameters = PlaybackParameters(now.speed, pitch)
     }
 
     fun currentTitle(): String? = player.currentMediaItem?.mediaMetadata?.title?.toString()
