@@ -266,20 +266,39 @@ class TagEditorActivity : Activity() {
             line.addView(edit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             val list = candidates[f].orEmpty()
             if (list.isNotEmpty()) {
+                // 文字を打つと、その文字を含む候補が下に出る
                 val adapter = ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, list)
                 edit.setAdapter(adapter)
+                // 空の欄をタップした時も、候補を全部出す
+                edit.setOnClickListener {
+                    if (edit.text.isEmpty()) adapter.filter.filter(null) { edit.showDropDown() }
+                }
+                edit.setOnFocusChangeListener { _, hasFocus ->
+                    if (hasFocus && edit.text.isEmpty()) adapter.filter.filter(null) { edit.showDropDown() }
+                }
+                // 「▼」は、欄が空でも入力中でも、候補の一覧を小窓で出して選ばせる
                 line.addView(Button(this).apply {
                     text = "▼"
-                    setOnClickListener {
-                        // 入力中の文字に関係なく、候補を全部出す
-                        adapter.filter.filter(null) { edit.showDropDown() }
-                    }
+                    setOnClickListener { pickFrom(fieldNames[f] ?: "", list, edit) }
                 }, LinearLayout.LayoutParams(dp(52), ViewGroup.LayoutParams.WRAP_CONTENT))
             }
             box.addView(line)
             inputs += Input(f, edit)
         }
         return ScrollView(this).apply { addView(box) } to inputs
+    }
+
+    /** 候補の一覧を小窓で出し、選んだ値を入力欄に入れる */
+    private fun pickFrom(title: String, list: List<String>, edit: AutoCompleteTextView) {
+        AlertDialog.Builder(this)
+            .setTitle("$title を選ぶ")
+            .setItems(list.toTypedArray()) { _, which ->
+                edit.setText(list[which])
+                edit.setSelection(edit.text.length)
+                edit.dismissDropDown()
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
     }
 
     private fun valueOf(row: TagRow, f: Field): String = when (f) {
