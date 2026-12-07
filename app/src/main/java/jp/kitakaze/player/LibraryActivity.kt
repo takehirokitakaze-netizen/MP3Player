@@ -32,6 +32,7 @@ class LibraryActivity : Activity() {
 
         findViewById<Button>(R.id.tab_artist).setOnClickListener { showArtists() }
         findViewById<Button>(R.id.tab_album).setOnClickListener { showAlbums(null, reset = true) }
+        findViewById<Button>(R.id.tab_genre).setOnClickListener { showGenres() }
         findViewById<Button>(R.id.tab_all).setOnClickListener {
             stack.clear()
             showSongs(MusicLibrary.SOURCE_ALL, "全曲")
@@ -82,6 +83,36 @@ class LibraryActivity : Activity() {
         }
         push(Page("アーティスト（${artists.size}）", artists.map { "${it.name}（${it.count}曲）" }) { i ->
             showAlbums(artists[i].name, reset = false)
+        })
+    }
+
+    /** ジャンル一覧 → ジャンルを選ぶと、そのジャンルの全曲再生・シャッフルと、アーティスト一覧 */
+    private fun showGenres() {
+        stack.clear()
+        val genres = MusicLibrary.genres(this)
+        if (genres.isEmpty()) {
+            push(Page("曲が見つかりませんでした", emptyList()) { })
+            return
+        }
+        push(Page("ジャンル（${genres.size}）", genres.map { "${it.name}（${it.count}曲）" }) { i ->
+            showGenre(genres[i].name)
+        })
+    }
+
+    private fun showGenre(genre: String) {
+        val artists = MusicLibrary.artists(this, genre)
+        val rows = listOf("▶ このジャンルの全曲", "🔀 このジャンルの全曲をシャッフル再生") +
+            artists.map { "${it.name}（${it.count}曲）" }
+        push(Page(genre, rows) { i ->
+            val source = MusicLibrary.genreSource(genre)
+            when (i) {
+                0 -> showSongs(source, genre)
+                1 -> {
+                    val songs = MusicLibrary.songs(this, source)
+                    if (songs.isNotEmpty()) play(source, genre, songs, 0, shuffle = true)
+                }
+                else -> showAlbums(artists[i - 2].name, reset = false)
+            }
         })
     }
 

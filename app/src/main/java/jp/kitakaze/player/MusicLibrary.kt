@@ -14,12 +14,15 @@ import android.provider.MediaStore
 object MusicLibrary {
 
     data class Artist(val name: String, val count: Int)
+    data class Genre(val name: String, val count: Int)
     /** source：このアルバムを再生する時に使う文字列 */
     data class Album(val source: String, val name: String, val artist: String, val count: Int)
 
     const val SOURCE_ALL = "all"
     private const val SEP = "\u0001"
     fun artistSource(name: String) = "artist:$name"
+    fun genreSource(name: String) = "genre:$name"
+    private const val NO_GENRE = "（ジャンル不明）"
 
     /*
      * アルバムは「アルバム名＋アーティスト」でまとめる。
@@ -36,7 +39,7 @@ object MusicLibrary {
 
     private data class Song(
         val id: Long, val title: String, val artist: String, val albumArtist: String,
-        val albumId: Long, val album: String, val track: Int
+        val albumId: Long, val album: String, val track: Int, val genre: String
     ) {
         val albumKey get() = norm(album) + SEP + norm(albumArtist)
     }
@@ -55,9 +58,12 @@ object MusicLibrary {
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.TRACK,
             MediaStore.Audio.Media.DISPLAY_NAME,
-            // アルバムアーティスト（Android 11以上。無い曲はアーティストで代用）
-            if (Build.VERSION.SDK_INT >= 30) MediaStore.Audio.Media.ALBUM_ARTIST else null
+            // アルバムアーティストとジャンル（Android 11以上。無い曲はアーティストで代用）
+            if (Build.VERSION.SDK_INT >= 30) MediaStore.Audio.Media.ALBUM_ARTIST else null,
+            if (Build.VERSION.SDK_INT >= 30) MediaStore.Audio.Media.GENRE else null
         ).toTypedArray()
+        // Android 10以下はジャンルが別の表にあるので、先に「曲の番号 → ジャンル」を作っておく
+        val oldGenres = if (Build.VERSION.SDK_INT >= 30) emptyMap() else genresBeforeAndroid11(context)
         try {
             context.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, projection,
@@ -73,7 +79,11 @@ object MusicLibrary {
                         albumArtist = clean(if (c.columnCount > 7) c.getString(7) else null, artist),
                         albumId = c.getLong(3),
                         album = clean(c.getString(4), "（アルバム不明）"),
-                        track = c.getInt(5)
+                        track = c.getInt(5),
+                        genre = clean(
+                            if (c.columnCount > 8) c.getString(8) else oldGenres[c.getLong(0)],
+                            NO_GENRE
+                        ).trim()
                     )
                 }
             }
@@ -83,10 +93,41 @@ object MusicLibrary {
         return out
     }
 
+    @Suppress("DEPRECATION")
+    private fun genresBeforeAndroid11(context: Context): Map<Long, String> {
+        val map = mutableMapOf<Long, String>()
+        try {
+            context.contentResolver.query(
+                MediaStore.Audio.Genres.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Audio.Genres._ID, MediaStore.Audio.Genres.NAME), null, null, null
+            )?.use { g ->
+                while (g.moveToNext()) {
+                    val genreId = g.getLong(0)
+                    val name = g.getString(1) ?: continue
+                    context.contentResolver.query(
+                        MediaStore.Audio.Genres.Members.getContentUri("external", genreId),
+                        arrayOf(MediaStore.Audio.Genres.Members.AUDIO_ID), null, null, null
+                    )?.use { m ->
+                        while (m.moveToNext()) map.putIfAbsent(m.getLong(0), name)
+                    }
+                }
+            }
+        } catch (_: Exception) { }
+        return map
+    }
+
     private val byName: Comparator<String> = String.CASE_INSENSITIVE_ORDER
 
-    fun artists(context: Context): List<Artist> =
-        allSongs(context).groupBy { it.artist }
+    /** 曲が登録されているジャンル（大文字・小文字の違いはまとめる） */
+    fun genres(context: Context): List<Genre> =
+        allSongs(context).groupBy { norm(it.genre) }
+            .map { (_, songs) -> Genre(songs.first().genre, songs.size) }
+            .sortedWith(compareBy<Genre, String>(byName) { it.name })
+
+    /** genre を指定すると、そのジャンルの曲があるアーティストだけ（曲数もそのジャンルの分） */
+    fun artists(context: Context, genre: String? = null): List<Artist> =
+        allSongs(context).filter { genre == null || norm(it.genre) == norm(genre) }
+            .groupBy { it.artist }
             .map { (name, songs) -> Artist(name, songs.size) }
             .sortedWith(compareBy<Artist, String>(byName) { it.name })
 
@@ -125,6 +166,14 @@ object MusicLibrary {
             source.startsWith("album:") -> { // 以前の保存形式（番号）
                 val id = source.removePrefix("album:").toLongOrNull()
                 all.filter { it.albumId == id }.sortedWith(inAlbumOrder)
+            }
+            source.startsWith("genre:") -> {
+                val name = norm(source.removePrefix("genre:"))
+                all.filter { norm(it.genre) == name }
+                    .sortedWith(
+                        compareBy<Song, String>(byName) { it.artist }
+                            .thenBy(byName) { it.album }.thenBy { it.track }.thenBy { it.title }
+                    )
             }
             source.startsWith("artist:") -> {
                 val name = source.removePrefix("artist:")
