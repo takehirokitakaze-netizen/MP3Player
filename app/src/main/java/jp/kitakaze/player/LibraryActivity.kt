@@ -1,6 +1,7 @@
 package jp.kitakaze.player
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.ArrayAdapter
@@ -15,8 +16,14 @@ import android.widget.Toast
  */
 class LibraryActivity : Activity() {
 
-    /** 画面に出している一覧1つ分。rows が表示する文字、onTap が押した時の動き */
-    private class Page(val header: String, val rows: List<String>, val onTap: (Int) -> Unit)
+    /**
+     * 画面に出している一覧1つ分。rows が表示する文字、onTap が押した時の動き。
+     * rebuild はタグを書き換えた後に一覧を作り直すためのもの。
+     */
+    private class Page(
+        val header: String, val rows: List<String>,
+        val rebuild: (() -> Page)? = null, val onTap: (Int) -> Unit
+    )
 
     private val stack = ArrayDeque<Page>()
     private lateinit var listView: ListView
@@ -76,34 +83,38 @@ class LibraryActivity : Activity() {
 
     private fun showArtists() {
         stack.clear()
+        push(artistsPage())
+    }
+
+    private fun artistsPage(): Page {
         val artists = MusicLibrary.artists(this)
-        if (artists.isEmpty()) {
-            push(Page("曲が見つかりませんでした", emptyList()) { })
-            return
-        }
-        push(Page("アーティスト（${artists.size}）", artists.map { "${it.name}（${it.count}曲）" }) { i ->
+        if (artists.isEmpty()) return Page("曲が見つかりませんでした", emptyList(), ::artistsPage) { }
+        return Page("アーティスト（${artists.size}）", artists.map { "${it.name}（${it.count}曲）" }, ::artistsPage) { i ->
             showAlbums(artists[i].name, reset = false)
-        })
+        }
     }
 
     /** ジャンル一覧 → ジャンルを選ぶと、そのジャンルの全曲再生・シャッフルと、アーティスト一覧 */
     private fun showGenres() {
         stack.clear()
-        val genres = MusicLibrary.genres(this)
-        if (genres.isEmpty()) {
-            push(Page("曲が見つかりませんでした", emptyList()) { })
-            return
-        }
-        push(Page("ジャンル（${genres.size}）", genres.map { "${it.name}（${it.count}曲）" }) { i ->
-            showGenre(genres[i].name)
-        })
+        push(genresPage())
     }
 
-    private fun showGenre(genre: String) {
+    private fun genresPage(): Page {
+        val genres = MusicLibrary.genres(this)
+        if (genres.isEmpty()) return Page("曲が見つかりませんでした", emptyList(), ::genresPage) { }
+        return Page("ジャンル（${genres.size}）", genres.map { "${it.name}（${it.count}曲）" }, ::genresPage) { i ->
+            showGenre(genres[i].name)
+        }
+    }
+
+    private fun showGenre(genre: String) = push(genrePage(genre))
+
+    private fun genrePage(genre: String): Page {
         val artists = MusicLibrary.artists(this, genre)
         val rows = listOf("▶ このジャンルの全曲", "🔀 このジャンルの全曲をシャッフル再生") +
             artists.map { "${it.name}（${it.count}曲）" }
-        push(Page(genre, rows) { i ->
+        return Page(genre, rows, { genrePage(genre) }) { i ->
             val source = MusicLibrary.genreSource(genre)
             when (i) {
                 0 -> showSongs(source, genre)
@@ -113,12 +124,16 @@ class LibraryActivity : Activity() {
                 }
                 else -> showAlbums(artists[i - 2].name, reset = false)
             }
-        })
+        }
     }
 
     /** artist が null なら全アルバム。アーティストから来た時は先頭に「全曲」を付ける */
     private fun showAlbums(artist: String?, reset: Boolean) {
         if (reset) stack.clear()
+        push(albumsPage(artist))
+    }
+
+    private fun albumsPage(artist: String?): Page {
         val albums = MusicLibrary.albums(this, artist)
         val rows = mutableListOf<String>()
         if (artist != null) {
@@ -129,7 +144,7 @@ class LibraryActivity : Activity() {
             if (artist == null) "${it.name}\n${it.artist}（${it.count}曲）" else "${it.name}（${it.count}曲）"
         }
         val offset = if (artist != null) 2 else 0
-        push(Page(artist ?: "アルバム（${albums.size}）", rows) { i ->
+        return Page(artist ?: "アルバム（${albums.size}）", rows, { albumsPage(artist) }) { i ->
             when {
                 artist != null && i == 0 -> showSongs(MusicLibrary.artistSource(artist), artist)
                 artist != null && i == 1 -> {
@@ -142,21 +157,40 @@ class LibraryActivity : Activity() {
                     showSongs(album.source, album.name)
                 }
             }
-        })
+        }
     }
 
-    private fun showSongs(source: String, label: String) {
+    private fun showSongs(source: String, label: String) = push(songsPage(source, label))
+
+    private fun songsPage(source: String, label: String): Page {
         val songs = MusicLibrary.songs(this, source)
-        val rows = listOf("▶ 最初から順に再生（${songs.size}曲）", "🔀 シャッフル再生") +
+        val rows = listOf("▶ 最初から順に再生（${songs.size}曲）", "🔀 シャッフル再生", "✏ タグを見る・編集") +
             songs.mapIndexed { i, t -> "${i + 1}. ${t.name}" }
-        push(Page(label, rows) { i ->
+        return Page(label, rows, { songsPage(source, label) }) { i ->
             when {
                 songs.isEmpty() -> Unit
                 i == 0 -> play(source, label, songs, 0)
                 i == 1 -> play(source, label, songs, 0, shuffle = true)
-                else -> play(source, label, songs, i - 2)
+                i == 2 -> startActivity(
+                    Intent(this, TagEditorActivity::class.java)
+                        .putExtra(TagEditorActivity.EXTRA_SOURCE, source)
+                        .putExtra(TagEditorActivity.EXTRA_LABEL, label)
+                )
+                else -> play(source, label, songs, i - 3)
             }
-        })
+        }
+    }
+
+    /** タグ編集から戻ってきたら、出している一覧を全部作り直す */
+    override fun onResume() {
+        super.onResume()
+        if (MusicLibrary.changed) {
+            MusicLibrary.changed = false
+            val rebuilt = stack.map { it.rebuild?.invoke() ?: it }
+            stack.clear()
+            stack.addAll(rebuilt)
+            render()
+        }
     }
 
     private fun play(source: String, label: String, songs: List<Track>, index: Int, shuffle: Boolean = false) {

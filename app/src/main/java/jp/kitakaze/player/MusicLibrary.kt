@@ -39,7 +39,11 @@ object MusicLibrary {
 
     private data class Song(
         val id: Long, val title: String, val artist: String, val albumArtist: String,
-        val albumId: Long, val album: String, val track: Int, val genre: String
+        val albumId: Long, val album: String, val track: Int, val genre: String,
+        // ここから下はタグ編集用（タグに入っているそのままの値。無ければ空）
+        val rawArtist: String = "", val rawAlbum: String = "", val rawAlbumArtist: String = "",
+        val rawGenre: String = "", val year: Int = 0,
+        val fileName: String = "", val mime: String = "", val path: String? = null
     ) {
         val albumKey get() = norm(album) + SEP + norm(albumArtist)
     }
@@ -58,6 +62,9 @@ object MusicLibrary {
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.TRACK,
             MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.YEAR,
+            MediaStore.Audio.Media.MIME_TYPE,
+            "_data", // ファイルの場所（タグ編集後に読み直してもらうため）
             // アルバムアーティストとジャンル（Android 11以上。無い曲はアーティストで代用）
             if (Build.VERSION.SDK_INT >= 30) MediaStore.Audio.Media.ALBUM_ARTIST else null,
             if (Build.VERSION.SDK_INT >= 30) MediaStore.Audio.Media.GENRE else null
@@ -69,21 +76,38 @@ object MusicLibrary {
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, projection,
                 "${MediaStore.Audio.Media.IS_MUSIC} != 0", null, null
             )?.use { c ->
+                fun str(col: String): String? {
+                    val i = c.getColumnIndex(col)
+                    return if (i < 0 || c.isNull(i)) null else c.getString(i)
+                }
+                fun int(col: String): Int {
+                    val i = c.getColumnIndex(col)
+                    return if (i < 0 || c.isNull(i)) 0 else c.getInt(i)
+                }
+                fun raw(s: String?) = if (s.isNullOrBlank() || s == MediaStore.UNKNOWN_STRING) "" else s
                 while (c.moveToNext()) {
-                    val fileName = c.getString(6) ?: ""
-                    val artist = clean(c.getString(2), "（アーティスト不明）")
+                    val id = c.getLong(c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID))
+                    val fileName = str(MediaStore.Audio.Media.DISPLAY_NAME) ?: ""
+                    val artist = clean(str(MediaStore.Audio.Media.ARTIST), "（アーティスト不明）")
+                    val albumArtistRaw = str("album_artist")
+                    val genreRaw = str("genre") ?: oldGenres[id]
                     out += Song(
-                        id = c.getLong(0),
-                        title = clean(c.getString(1), fileName.substringBeforeLast('.')),
+                        id = id,
+                        title = clean(str(MediaStore.Audio.Media.TITLE), fileName.substringBeforeLast('.')),
                         artist = artist,
-                        albumArtist = clean(if (c.columnCount > 7) c.getString(7) else null, artist),
-                        albumId = c.getLong(3),
-                        album = clean(c.getString(4), "（アルバム不明）"),
-                        track = c.getInt(5),
-                        genre = clean(
-                            if (c.columnCount > 8) c.getString(8) else oldGenres[c.getLong(0)],
-                            NO_GENRE
-                        ).trim()
+                        albumArtist = clean(albumArtistRaw, artist),
+                        albumId = c.getLong(c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)),
+                        album = clean(str(MediaStore.Audio.Media.ALBUM), "（アルバム不明）"),
+                        track = int(MediaStore.Audio.Media.TRACK),
+                        genre = clean(genreRaw, NO_GENRE).trim(),
+                        rawArtist = raw(str(MediaStore.Audio.Media.ARTIST)),
+                        rawAlbum = raw(str(MediaStore.Audio.Media.ALBUM)),
+                        rawAlbumArtist = raw(albumArtistRaw),
+                        rawGenre = raw(genreRaw).trim(),
+                        year = int(MediaStore.Audio.Media.YEAR),
+                        fileName = fileName,
+                        mime = str(MediaStore.Audio.Media.MIME_TYPE) ?: "",
+                        path = str("_data")
                     )
                 }
             }
@@ -150,7 +174,54 @@ object MusicLibrary {
     }
 
     /** source に当てはまる曲を、再生する順番で */
-    fun songs(context: Context, source: String): List<Track> {
+    fun songs(context: Context, source: String): List<Track> =
+        pick(context, source).map {
+            Track(
+                ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, it.id),
+                it.title, it.title, it.artist
+            )
+        }
+
+    /** タグ編集画面の1行分（値はタグに入っているそのまま。無ければ空） */
+    data class TagRow(
+        val uri: android.net.Uri, val title: String, val track: String, val artist: String,
+        val album: String, val albumArtist: String, val genre: String, val year: String,
+        val fileName: String, val isMp3: Boolean, val path: String?
+    )
+
+    /** タグを書き換えたら true にする（曲選びの一覧を作り直す合図） */
+    @Volatile var changed = false
+
+    fun tagRows(context: Context, source: String): List<TagRow> =
+        pick(context, source).map {
+            TagRow(
+                uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, it.id),
+                title = it.title,
+                track = if (it.track > 0) (it.track % 1000).toString() else "",
+                artist = it.rawArtist, album = it.rawAlbum, albumArtist = it.rawAlbumArtist,
+                genre = it.rawGenre, year = if (it.year > 0) it.year.toString() else "",
+                fileName = it.fileName,
+                isMp3 = it.mime == "audio/mpeg" || it.fileName.endsWith(".mp3", ignoreCase = true),
+                path = it.path
+            )
+        }
+
+    /** タグ編集の入力候補：今ライブラリにある値の一覧（項目ごと） */
+    fun candidates(context: Context): Map<Id3Writer.Field, List<String>> {
+        val all = allSongs(context)
+        fun list(values: List<String>) =
+            values.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sortedWith(byName)
+        val artists = all.map { it.rawArtist }
+        return mapOf(
+            Id3Writer.Field.ARTIST to list(artists),
+            Id3Writer.Field.ALBUM to list(all.map { it.rawAlbum }),
+            Id3Writer.Field.ALBUM_ARTIST to list(all.map { it.rawAlbumArtist } + artists),
+            Id3Writer.Field.GENRE to list(all.map { it.rawGenre }),
+            Id3Writer.Field.YEAR to list(all.filter { it.year > 0 }.map { it.year.toString() }).sortedDescending()
+        )
+    }
+
+    private fun pick(context: Context, source: String): List<Song> {
         val all = allSongs(context)
         val inAlbumOrder = compareBy<Song>({ it.track }, { it.title })
         val picked = when {
@@ -182,11 +253,6 @@ object MusicLibrary {
             }
             else -> all.sortedWith(compareBy<Song, String>(byName) { it.title })
         }
-        return picked.map {
-            Track(
-                ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, it.id),
-                it.title, it.title, it.artist
-            )
-        }
+        return picked
     }
 }

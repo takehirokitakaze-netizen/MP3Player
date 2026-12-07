@@ -249,6 +249,29 @@ class PlaybackService : MediaSessionService() {
         floating?.refresh()
     }
 
+    /**
+     * タグを書き換えた後に、今の曲の一覧を読み直す（曲名の表示を新しくし、書き換えたファイルを開き直す）。
+     * 今の曲と位置はそのまま。
+     */
+    fun refreshMusicAfterTagEdit() {
+        if (!Prefs.isMusic(this)) return
+        val source = Prefs.get(this).getString(Prefs.KEY_MUSIC_SOURCE, null) ?: return
+        val list = MusicLibrary.songs(this, source)
+        if (list.isEmpty()) return
+        val currentId = player.currentMediaItem?.mediaId
+        val position = player.currentPosition
+        val index = list.indexOfFirst { it.uri.toString() == currentId }
+        tracks = list
+        player.setMediaItems(
+            list.map { it.toMediaItem() }, index.coerceAtLeast(0), if (index >= 0) position else 0L
+        )
+        applyModeParams()
+        player.prepare()
+        saveState()
+        PlayerWidget.updateAll(this)
+        floating?.refresh()
+    }
+
     /** ラジオ ⇄ 音楽 の切り替え。今のモードの曲・位置を保存してから、もう一方の続きを読み込む */
     fun switchMode(toMusic: Boolean) {
         if (Prefs.isMusic(this) == toMusic) return
