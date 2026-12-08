@@ -147,8 +147,18 @@ class LibraryActivity : Activity() {
             rows += "▶ このアーティストの全曲"
             rows += "🔀 このアーティストの全曲をシャッフル再生"
         }
+        // 全アルバムの一覧：アーティスト名はそのアーティストの最初のアルバムにだけ出す
+        var previousArtist: String? = null
         rows += albums.map {
-            if (artist == null) albumRow(it.artist, "${it.name}（${it.count}曲）") else "${it.name}（${it.count}曲）"
+            val label = "${it.name}（${it.count}曲）"
+            when {
+                artist != null -> label
+                it.artist.equals(previousArtist, ignoreCase = true) -> albumRow(null, label)
+                else -> {
+                    previousArtist = it.artist
+                    albumRow(it.artist, label)
+                }
+            }
         }
         val offset = if (artist != null) 2 else 0
         return Page(artist ?: "アルバム（${albums.size}）", rows, { albumsPage(artist) }) { i ->
@@ -167,13 +177,16 @@ class LibraryActivity : Activity() {
         }
     }
 
-    /** アルバム一覧の1行：上にアーティスト名（少し大きい太字）、下にアルバム名。どちらも中央寄せ */
-    private fun albumRow(artist: String, album: String): CharSequence {
+    /** アルバム一覧の1行：上にアーティスト名（少し大きい太字）、下にアルバム名。どちらも中央寄せ。artist が null ならアルバム名だけ */
+    private fun albumRow(artist: String?, album: String): CharSequence {
         val b = SpannableStringBuilder()
-        b.append(artist)
-        b.setSpan(StyleSpan(Typeface.BOLD), 0, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        b.setSpan(RelativeSizeSpan(1.12f), 0, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        b.append("\n").append(album)
+        if (artist != null) { // 同じアーティストの2つ目以降は名前を出さない
+            b.append(artist)
+            b.setSpan(StyleSpan(Typeface.BOLD), 0, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            b.setSpan(RelativeSizeSpan(1.12f), 0, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            b.append("\n")
+        }
+        b.append(album)
         b.setSpan(AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER), 0, b.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
         return b
     }
