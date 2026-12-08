@@ -19,6 +19,8 @@ object MusicLibrary {
     data class Album(val source: String, val name: String, val artist: String, val count: Int)
 
     const val SOURCE_ALL = "all"
+    /** 曲名とアーティストが同じ曲（重複の候補）だけ */
+    const val SOURCE_DUPLICATES = "dups"
     private const val SEP = "\u0001"
     fun artistSource(name: String) = "artist:$name"
     fun genreSource(name: String) = "genre:$name"
@@ -29,6 +31,10 @@ object MusicLibrary {
      * （Androidの番号は入っているフォルダが違うと別アルバムになるため、番号は使わない）
      */
     private fun norm(s: String) = s.trim().lowercase()
+
+    /** 重複探し用：全角・半角、大文字・小文字、空白の違いを無視して比べる */
+    private fun loose(s: String) =
+        java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFKC).lowercase().replace(Regex("\\s+"), "")
 
     val permission: String =
         if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
@@ -43,9 +49,13 @@ object MusicLibrary {
         // ここから下はタグ編集用（タグに入っているそのままの値。無ければ空）
         val rawArtist: String = "", val rawAlbum: String = "", val rawAlbumArtist: String = "",
         val rawGenre: String = "", val year: Int = 0,
-        val fileName: String = "", val mime: String = "", val path: String? = null
+        val fileName: String = "", val mime: String = "", val path: String? = null,
+        val durationMs: Long = 0
     ) {
         // アルバムは「アルバム名＋アーティスト」でまとめる（アルバムアーティストは使わない）
+        /** 同じ曲かどうかを比べるための文字（曲名＋アーティスト） */
+        val sameSongKey get() = loose(title.replace(Regex("^\\d{1,3}[\\s._-]+"), "")) + SEP + loose(artist)
+
         val albumKey get() = norm(album) + SEP + norm(artist)
     }
 
@@ -65,6 +75,7 @@ object MusicLibrary {
             MediaStore.Audio.Media.DISPLAY_NAME,
             MediaStore.Audio.Media.YEAR,
             MediaStore.Audio.Media.MIME_TYPE,
+            MediaStore.Audio.Media.DURATION,
             "_data", // ファイルの場所（タグ編集後に読み直してもらうため）
             // アルバムアーティストとジャンル（Android 11以上。無い曲はアーティストで代用）
             if (Build.VERSION.SDK_INT >= 30) MediaStore.Audio.Media.ALBUM_ARTIST else null,
@@ -108,7 +119,10 @@ object MusicLibrary {
                         year = int(MediaStore.Audio.Media.YEAR),
                         fileName = fileName,
                         mime = str(MediaStore.Audio.Media.MIME_TYPE) ?: "",
-                        path = str("_data")
+                        path = str("_data"),
+                        durationMs = c.getColumnIndex(MediaStore.Audio.Media.DURATION).let { i ->
+                            if (i < 0 || c.isNull(i)) 0L else c.getLong(i)
+                        }
                     )
                 }
             }
@@ -192,25 +206,50 @@ object MusicLibrary {
     data class TagRow(
         val uri: android.net.Uri, val title: String, val track: String, val artist: String,
         val album: String, val albumArtist: String, val genre: String, val year: String,
-        val fileName: String, val isMp3: Boolean, val path: String?
+        val fileName: String, val isMp3: Boolean, val path: String?,
+        val length: String = "", val folder: String = "",
+        /** 重複探しで、同じ曲どうしに同じ番号を振る（表の色分け用）。普段は行の番号 */
+        val group: Int = 0
     )
 
     /** タグを書き換えたら true にする（曲選びの一覧を作り直す合図） */
     @Volatile var changed = false
 
-    fun tagRows(context: Context, source: String): List<TagRow> =
-        pick(context, source).map {
+    fun tagRows(context: Context, source: String): List<TagRow> {
+        val picked = pick(context, source)
+        var group = -1
+        var previousKey: String? = null
+        return picked.mapIndexed { index, song ->
+            if (source == SOURCE_DUPLICATES) {
+                if (song.sameSongKey != previousKey) group++
+                previousKey = song.sameSongKey
+            } else {
+                group = index
+            }
             TagRow(
-                uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, it.id),
-                title = it.title,
-                track = if (it.track > 0) (it.track % 1000).toString() else "",
-                artist = it.rawArtist, album = it.rawAlbum, albumArtist = it.rawAlbumArtist,
-                genre = it.rawGenre, year = if (it.year > 0) it.year.toString() else "",
-                fileName = it.fileName,
-                isMp3 = it.mime == "audio/mpeg" || it.fileName.endsWith(".mp3", ignoreCase = true),
-                path = it.path
+                uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.id),
+                title = song.title,
+                track = if (song.track > 0) (song.track % 1000).toString() else "",
+                artist = song.rawArtist, album = song.rawAlbum, albumArtist = song.rawAlbumArtist,
+                genre = song.rawGenre, year = if (song.year > 0) song.year.toString() else "",
+                fileName = song.fileName,
+                isMp3 = song.mime == "audio/mpeg" || song.fileName.endsWith(".mp3", ignoreCase = true),
+                path = song.path,
+                length = formatLength(song.durationMs),
+                folder = song.path?.let { p ->
+                    // 「…/Music/Mr.Children/BOLERO/曲.mp3」→「Mr.Children/BOLERO」
+                    p.substringBeforeLast('/').split('/').takeLast(2).joinToString("/")
+                } ?: "",
+                group = group
             )
         }
+    }
+
+    private fun formatLength(ms: Long): String {
+        if (ms <= 0) return ""
+        val sec = ms / 1000
+        return "%d:%02d".format(sec / 60, sec % 60)
+    }
 
     /** タグ編集の入力候補：今ライブラリにある値の一覧（項目ごと） */
     fun candidates(context: Context): Map<Id3Writer.Field, List<String>> {
@@ -247,6 +286,10 @@ object MusicLibrary {
                 val id = source.removePrefix("album:").toLongOrNull()
                 all.filter { it.albumId == id }.sortedWith(inAlbumOrder)
             }
+            source == SOURCE_DUPLICATES ->
+                all.groupBy { it.sameSongKey }.values.filter { it.size >= 2 }
+                    .sortedWith(compareBy<List<Song>, String>(byName) { it.first().title })
+                    .flatMap { group -> group.sortedWith(compareBy<Song, String>(byName) { it.album }) }
             source.startsWith("genre:") -> {
                 val name = norm(source.removePrefix("genre:"))
                 all.filter { norm(it.genre) == name }

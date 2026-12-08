@@ -195,21 +195,27 @@ class LibraryActivity : Activity() {
 
     private fun songsPage(source: String, label: String): Page {
         val songs = MusicLibrary.songs(this, source)
-        val rows = listOf("▶ 最初から順に再生（${songs.size}曲）", "🔀 シャッフル再生", "✏ タグを見る・編集") +
-            songs.mapIndexed { i, t -> "${i + 1}. ${t.name}" }
-        return Page(label, rows, { songsPage(source, label) }) { i ->
-            when {
-                songs.isEmpty() -> Unit
-                i == 0 -> play(source, label, songs, 0)
-                i == 1 -> play(source, label, songs, 0, shuffle = true)
-                i == 2 -> startActivity(
-                    Intent(this, TagEditorActivity::class.java)
-                        .putExtra(TagEditorActivity.EXTRA_SOURCE, source)
-                        .putExtra(TagEditorActivity.EXTRA_LABEL, label)
-                )
-                else -> play(source, label, songs, i - 3)
-            }
+        // 一覧の上に並べる操作（その下に曲が続く）
+        val actions = mutableListOf<Pair<String, () -> Unit>>(
+            "▶ 最初から順に再生（${songs.size}曲）" to { if (songs.isNotEmpty()) play(source, label, songs, 0) },
+            "🔀 シャッフル再生" to { if (songs.isNotEmpty()) play(source, label, songs, 0, shuffle = true) },
+            "✏ タグを見る・編集・削除" to { openTagEditor(source, label) }
+        )
+        if (source == MusicLibrary.SOURCE_ALL) {
+            actions += "🔍 重複している曲を探す" to { openTagEditor(MusicLibrary.SOURCE_DUPLICATES, "重複している曲") }
         }
+        val rows = actions.map { it.first } + songs.mapIndexed { i, t -> "${i + 1}. ${t.name}" }
+        return Page(label, rows, { songsPage(source, label) }) { i ->
+            if (i < actions.size) actions[i].second() else play(source, label, songs, i - actions.size)
+        }
+    }
+
+    private fun openTagEditor(source: String, label: String) {
+        startActivity(
+            Intent(this, TagEditorActivity::class.java)
+                .putExtra(TagEditorActivity.EXTRA_SOURCE, source)
+                .putExtra(TagEditorActivity.EXTRA_LABEL, label)
+        )
     }
 
     /** タグ編集から戻ってきたら、出している一覧を全部作り直す */

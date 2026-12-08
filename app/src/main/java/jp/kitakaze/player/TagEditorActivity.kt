@@ -40,22 +40,28 @@ class TagEditorActivity : Activity() {
         const val EXTRA_SOURCE = "source"
         const val EXTRA_LABEL = "label"
         private const val REQ_WRITE = 20
+        private const val REQ_DELETE = 21
         private const val MAX_ROWS = 1000
         private const val LEFT_W = 170   // 曲名の列の幅（dp）
         private const val ROW_H = 52     // 1行の高さ（dp）
     }
 
-    /** 横に並ぶ列 */
-    private class Col(val field: Field, val title: String, val widthDp: Int, val get: (TagRow) -> String)
+    /** 横に並ぶ列。field が null の列は見るだけ（編集しない） */
+    private class Col(val field: Field?, val title: String, val widthDp: Int, val get: (TagRow) -> String)
 
     private val cols = listOf(
         Col(Field.TRACK, "No.", 52) { it.track },
         Col(Field.ARTIST, "アーティスト", 170) { it.artist },
         Col(Field.ALBUM, "アルバム", 190) { it.album },
+        Col(null, "長さ", 64) { it.length },
         Col(Field.ALBUM_ARTIST, "アルバムアーティスト", 170) { it.albumArtist },
         Col(Field.GENRE, "ジャンル", 130) { it.genre },
-        Col(Field.YEAR, "年", 64) { it.year }
+        Col(Field.YEAR, "年", 64) { it.year },
+        Col(null, "フォルダ", 220) { it.folder }
     )
+
+    /** 編集できる項目（列の順） */
+    private val editableFields: List<Field> get() = cols.mapNotNull { it.field }
 
     private val fieldNames = mapOf(
         Field.TITLE to "曲名", Field.TRACK to "トラック番号", Field.ARTIST to "アーティスト",
@@ -72,6 +78,7 @@ class TagEditorActivity : Activity() {
     private lateinit var headerText: TextView
     private lateinit var selectAllButton: Button
     private lateinit var editSelectedButton: Button
+    private lateinit var deleteButton: Button
     private lateinit var leftCol: LinearLayout
     private lateinit var rightCols: LinearLayout
     private lateinit var headerScroll: HorizontalScrollView
@@ -116,6 +123,7 @@ class TagEditorActivity : Activity() {
         }
         selectAllButton = button("全て選択") { toggleSelectAll() }
         editSelectedButton = button("まとめて編集") { editSelected() }
+        deleteButton = button("削除") { deleteSelected() }
         button("閉じる") { finish() }
         root.addView(buttons)
 
@@ -205,14 +213,20 @@ class TagEditorActivity : Activity() {
         }
 
         val more = if (all.size > MAX_ROWS) "（多いので先頭${MAX_ROWS}曲だけ表示）" else ""
-        headerText.text = "タグ編集：$label（${all.size}曲）$more"
+        headerText.text = if (source == MusicLibrary.SOURCE_DUPLICATES) {
+            if (all.isEmpty()) "重複している曲は見つかりませんでした"
+            else "重複の候補：${all.lastOrNull()?.group?.plus(1) ?: 0}組（${all.size}曲）$more\n同じ色の並びが同じ曲。長さやフォルダを見比べて、要らない方を選んで「削除」"
+        } else {
+            "タグ編集：$label（${all.size}曲）$more"
+        }
         updateButtons()
     }
 
     private fun paintRow(i: Int) {
+        // 1行ごと（重複探しの時は同じ曲のまとまりごと）に色を交互に変える
         val color = when {
             i in selected -> 0x553399FF
-            i % 2 == 1 -> 0x14FFFFFF
+            rows[i].group % 2 == 1 -> 0x1EFFFFFF
             else -> Color.TRANSPARENT
         }
         checkBoxes[i].setBackgroundColor(color)
@@ -221,6 +235,7 @@ class TagEditorActivity : Activity() {
 
     private fun updateButtons() {
         editSelectedButton.text = if (selected.isEmpty()) "まとめて編集" else "まとめて編集（${selected.size}曲）"
+        deleteButton.text = if (selected.isEmpty()) "削除" else "削除（${selected.size}曲）"
         selectAllButton.text = if (selected.size == rows.size && rows.isNotEmpty()) "選択を解除" else "全て選択"
     }
 
@@ -313,7 +328,7 @@ class TagEditorActivity : Activity() {
             Toast.makeText(this, "MP3以外のファイルは編集できません", Toast.LENGTH_SHORT).show()
             return
         }
-        val fields = listOf(Field.TITLE) + cols.map { it.field }
+        val fields = listOf(Field.TITLE) + editableFields
         val (view, inputs) = buildInputs(fields, { valueOf(row, it) }, null)
         AlertDialog.Builder(this)
             .setTitle("${i + 1}. ${row.title}")
@@ -339,7 +354,7 @@ class TagEditorActivity : Activity() {
             return
         }
         val targets = selected.sorted().map { rows[it] }
-        val fields = cols.map { it.field }
+        val fields = editableFields
         // 選んだ曲で値が全部同じ項目は、その値を最初から入れておく
         val (view, inputs) = buildInputs(fields, { f ->
             val values = targets.map { valueOf(it, f) }.distinct()
@@ -363,6 +378,44 @@ class TagEditorActivity : Activity() {
             }
             .setNegativeButton("キャンセル", null)
             .show()
+    }
+
+    // ---- 削除 ----
+
+    /** 選んだ曲のファイルを削除する。Androidの確認画面で許可すると消える */
+    private fun deleteSelected() {
+        if (selected.isEmpty()) {
+            Toast.makeText(this, "左の□で削除する曲を選んでください", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (Build.VERSION.SDK_INT < 30) {
+            Toast.makeText(this, "削除は Android 11 以上で使えます", Toast.LENGTH_LONG).show()
+            return
+        }
+        val targets = selected.sorted().map { rows[it] }
+        // 再生中の曲を消す場合は止めておく
+        val service = PlaybackService.instance
+        val currentId = service?.player?.currentMediaItem?.mediaId
+        if (currentId != null && targets.any { it.uri.toString() == currentId }) service?.player?.pause()
+        val request = MediaStore.createDeleteRequest(contentResolver, targets.map { it.uri })
+        try {
+            startIntentSenderForResult(request.intentSender, REQ_DELETE, null, 0, 0, 0)
+        } catch (e: Exception) {
+            Toast.makeText(this, "削除の確認を出せませんでした", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun afterDelete() {
+        val count = selected.size
+        MusicLibrary.changed = true
+        PlaybackService.instance?.refreshMusicAfterTagEdit()
+        // Androidの一覧から消えるまで少し待ってから表を作り直す
+        handler.postDelayed({
+            if (!isFinishing && !isDestroyed) {
+                reload()
+                Toast.makeText(this, "${count}曲を削除しました", Toast.LENGTH_SHORT).show()
+            }
+        }, 800)
     }
 
     // ---- 保存 ----
@@ -389,6 +442,11 @@ class TagEditorActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_DELETE) {
+            if (resultCode == RESULT_OK) afterDelete()
+            else Toast.makeText(this, "削除を取りやめました", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (requestCode != REQ_WRITE) return
         if (resultCode == RESULT_OK) {
             doSave(pending)
