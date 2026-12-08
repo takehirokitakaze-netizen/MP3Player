@@ -2,7 +2,14 @@ package jp.kitakaze.player
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Typeface
 import android.os.Bundle
+import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.AlignmentSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -21,7 +28,7 @@ class LibraryActivity : Activity() {
      * rebuild はタグを書き換えた後に一覧を作り直すためのもの。
      */
     private class Page(
-        val header: String, val rows: List<String>,
+        val header: String, val rows: List<CharSequence>,
         val rebuild: (() -> Page)? = null, val onTap: (Int) -> Unit
     )
 
@@ -135,13 +142,13 @@ class LibraryActivity : Activity() {
 
     private fun albumsPage(artist: String?): Page {
         val albums = MusicLibrary.albums(this, artist)
-        val rows = mutableListOf<String>()
+        val rows = mutableListOf<CharSequence>()
         if (artist != null) {
             rows += "▶ このアーティストの全曲"
             rows += "🔀 このアーティストの全曲をシャッフル再生"
         }
         rows += albums.map {
-            if (artist == null) "${it.name}\n${it.artist}（${it.count}曲）" else "${it.name}（${it.count}曲）"
+            if (artist == null) albumRow(it.artist, "${it.name}（${it.count}曲）") else "${it.name}（${it.count}曲）"
         }
         val offset = if (artist != null) 2 else 0
         return Page(artist ?: "アルバム（${albums.size}）", rows, { albumsPage(artist) }) { i ->
@@ -158,6 +165,17 @@ class LibraryActivity : Activity() {
                 }
             }
         }
+    }
+
+    /** アルバム一覧の1行：上にアーティスト名（少し大きい太字）、下にアルバム名。どちらも中央寄せ */
+    private fun albumRow(artist: String, album: String): CharSequence {
+        val b = SpannableStringBuilder()
+        b.append(artist)
+        b.setSpan(StyleSpan(Typeface.BOLD), 0, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        b.setSpan(RelativeSizeSpan(1.12f), 0, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        b.append("\n").append(album)
+        b.setSpan(AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER), 0, b.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        return b
     }
 
     private fun showSongs(source: String, label: String) = push(songsPage(source, label))

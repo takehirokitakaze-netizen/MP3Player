@@ -45,7 +45,8 @@ object MusicLibrary {
         val rawGenre: String = "", val year: Int = 0,
         val fileName: String = "", val mime: String = "", val path: String? = null
     ) {
-        val albumKey get() = norm(album) + SEP + norm(albumArtist)
+        // アルバムは「アルバム名＋アーティスト」でまとめる（アルバムアーティストは使わない）
+        val albumKey get() = norm(album) + SEP + norm(artist)
     }
 
     private fun clean(s: String?, fallback: String): String =
@@ -163,14 +164,19 @@ object MusicLibrary {
         val songs = allSongs(context)
         val grouped = if (artist == null) {
             songs.groupBy { it.albumKey }.map { (key, list) ->
-                Album("albumkey:$key", list.first().album, list.first().albumArtist, list.size)
+                Album("albumkey:$key", list.first().album, list.first().artist, list.size)
             }
         } else {
             songs.filter { it.artist == artist }.groupBy { norm(it.album) }.map { (name, list) ->
                 Album("artistalbum:$artist$SEP$name", list.first().album, artist, list.size)
             }
         }
-        return grouped.sortedWith(compareBy<Album, String>(byName) { it.name })
+        // 全アルバムの一覧はアーティスト順（同じアーティストの中ではアルバム名順）
+        return if (artist == null) {
+            grouped.sortedWith(compareBy<Album, String>(byName) { it.artist }.thenBy(byName) { it.name })
+        } else {
+            grouped.sortedWith(compareBy<Album, String>(byName) { it.name })
+        }
     }
 
     /** source に当てはまる曲を、再生する順番で */
@@ -227,7 +233,10 @@ object MusicLibrary {
         val picked = when {
             source.startsWith("albumkey:") -> {
                 val key = source.removePrefix("albumkey:")
-                all.filter { it.albumKey == key }.sortedWith(inAlbumOrder)
+                val found = all.filter { it.albumKey == key }
+                // 以前の保存形式（アルバムアーティストでまとめていた頃）はアルバム名だけで探す
+                (found.ifEmpty { all.filter { norm(it.album) == key.substringBefore(SEP) } })
+                    .sortedWith(inAlbumOrder)
             }
             source.startsWith("artistalbum:") -> {
                 val (artist, name) = source.removePrefix("artistalbum:").split(SEP, limit = 2)
