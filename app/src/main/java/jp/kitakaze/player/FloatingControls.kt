@@ -48,6 +48,19 @@ class FloatingControls(private val service: PlaybackService) {
             return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s)
             else String.format(Locale.US, "%d:%02d", m, s)
         }
+
+        /**
+         * 再生速度を反映した「実際にかかる時間」で表示する。
+         * 例：40分の番組を1.30倍 → 全体 30:46、残りも1.30倍で割った時間。
+         * 形：「経過 / 全体（残り ○）」。長さが分からない時は経過だけ。
+         */
+        fun realTimeText(position: Long, duration: Long, speed: Float): String {
+            val sp = if (speed > 0f) speed else 1f
+            fun real(ms: Long) = if (ms == C.TIME_UNSET || ms < 0) ms else (ms / sp).toLong()
+            if (duration == C.TIME_UNSET || duration <= 0) return formatTime(real(position))
+            val remain = (duration - position).coerceAtLeast(0)
+            return "${formatTime(real(position))} / ${formatTime(real(duration))}（残り ${formatTime(real(remain))}）"
+        }
     }
 
     private val wm = service.getSystemService(WindowManager::class.java)
@@ -384,7 +397,7 @@ class FloatingControls(private val service: PlaybackService) {
         if (menu == null) return
         val p = service.player
         menuTitle?.text = service.currentTitle() ?: ""
-        menuTime?.text = "${formatTime(p.currentPosition)} / ${formatTime(p.duration)}"
+        menuTime?.text = realTimeText(p.currentPosition, p.duration, p.playbackParameters.speed)
         menuPlay?.text = if (p.isPlaying) "❚❚" else "▶"
     }
 

@@ -42,11 +42,10 @@ open class PlayerWidget : AppWidgetProvider() {
             val playing = player?.isPlaying == true
 
             val mark = if (playing) "▶" else "❚❚"
-            val time = if (duration != C.TIME_UNSET && duration > 0) {
-                "$mark  ${FloatingControls.formatTime(position)} / ${FloatingControls.formatTime(duration)}"
-            } else {
-                "$mark  ${FloatingControls.formatTime(position)}"
-            }
+            // 速度を反映した実際の時間（音楽モードは常に等速）
+            val speed = player?.playbackParameters?.speed
+                ?: if (Prefs.isMusic(context)) 1f else prefs.getFloat(Prefs.KEY_SPEED, 1f)
+            val time = "$mark  ${FloatingControls.realTimeText(position, duration, speed)}"
             val progress = if (duration != C.TIME_UNSET && duration > 0) {
                 (position * 1000 / duration).toInt().coerceIn(0, 1000)
             } else 0

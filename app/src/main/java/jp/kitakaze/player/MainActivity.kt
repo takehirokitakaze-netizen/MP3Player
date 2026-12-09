@@ -112,7 +112,9 @@ class MainActivity : Activity() {
 
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
-                if (fromUser) timeView.text = "${fmt(progress.toLong())} / ${fmt(controller?.duration ?: 0)}"
+                if (fromUser) timeView.text = FloatingControls.realTimeText(
+                    progress.toLong(), controller?.duration ?: 0, controller?.playbackParameters?.speed ?: 1f
+                )
             }
             override fun onStartTrackingTouch(bar: SeekBar) { userSeeking = true }
             override fun onStopTrackingTouch(bar: SeekBar) {
@@ -563,7 +565,8 @@ class MainActivity : Activity() {
             seekBar.max = 1
             seekBar.progress = 0
         }
-        timeView.text = "${fmt(position)} / ${fmt(duration)}"
+        // 速度を反映した実際の時間で表示（1.30倍なら全体も残りも短くなる）
+        timeView.text = FloatingControls.realTimeText(position, duration, c.playbackParameters.speed)
     }
 
     private fun fmt(ms: Long): String {
