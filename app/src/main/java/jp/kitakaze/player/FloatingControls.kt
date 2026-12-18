@@ -289,12 +289,13 @@ class FloatingControls(private val service: PlaybackService) {
             }
         }
 
-    private fun openAppScreen() {
+    private fun openAppScreen(shiftSettings: Boolean = false) {
         closeMenu()
         try {
             service.startActivity(
                 Intent(service, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(MainActivity.EXTRA_SHIFT_SETTINGS, shiftSettings)
             )
         } catch (_: Exception) { }
     }
@@ -464,7 +465,7 @@ class FloatingControls(private val service: PlaybackService) {
     }
 
     private fun onShiftTap() {
-        if (!ShiftClient.configured(service)) { openAppScreen(); return }
+        if (!ShiftClient.configured(service)) { openAppScreen(shiftSettings = true); return }
         val s = ShiftClient.snapshot(service)
         when (s.status) {
             ShiftClient.Status.IDLE -> {

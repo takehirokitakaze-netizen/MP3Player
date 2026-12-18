@@ -33,6 +33,7 @@ import kotlin.math.roundToInt
 class MainActivity : Activity() {
 
     companion object {
+        const val EXTRA_SHIFT_SETTINGS = "shift_settings"
         private const val REQ_FOLDER = 10
         private const val REQ_AUDIO = 11
         private const val MIN_SPEED = 0.5f
@@ -97,7 +98,9 @@ class MainActivity : Activity() {
 
         findViewById<Button>(R.id.btn_float).setOnClickListener { toggleFloating() }
         findViewById<Button>(R.id.btn_float_style).setOnClickListener { toggleFloatingStyle() }
-        findViewById<Button>(R.id.btn_shift).setOnClickListener { showShiftSettings() }
+        // 稼働ログ連携の設定は「浮きボタン」の長押しで開く（ふだんは使わないので画面に出さない）
+        findViewById<Button>(R.id.btn_float).setOnLongClickListener { showShiftSettings(); true }
+        if (intent?.getBooleanExtra(EXTRA_SHIFT_SETTINGS, false) == true) showShiftSettings()
 
         findViewById<Button>(R.id.btn_restart).setOnClickListener { controller?.seekTo(0) }
         findViewById<Button>(R.id.btn_back10).setOnClickListener { seekBy(-10_000) }
@@ -475,6 +478,11 @@ class MainActivity : Activity() {
         }
         updateFloatingButtons()
         PlaybackService.instance?.floating?.refresh()
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent?.getBooleanExtra(EXTRA_SHIFT_SETTINGS, false) == true) showShiftSettings()
     }
 
     /** 稼働ログ連携：受け口のURLと合言葉を入れる */
