@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btn_folder"
+            style="@style/SmallButton"
+            android:text="フォルダを選ぶ" />
+
+        <Button
+            android:id="@+id/btn_battery"
+            style="@style/SmallButton"
+            android:text="電池最適化を解除" />
+
+        <Button
+            android:id="@+id/btn_exit"
+            style="@style/SmallButton"
+            android:text="終了" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btn_float"
+            style="@style/SmallButton"
+            android:text="浮きボタン：OFF" />
+
+        <Button
+            android:id="@+id/btn_float_style"
+            style="@style/SmallButton"
+            android:text="形：パネル" />
+
+        <Button
+            android:id="@+id/btn_mode"
+            style="@style/SmallButton"
+            android:text="モード：ラジオ" />
+    </LinearLayout>
+
+    <Button
+        android:id="@+id/btn_shift"
+        style="@style/SmallButton"
+        android:layout_width="match_parent"
+        android:text="稼働ログ連携（配達ログ）" />
+
+    <TextView
+        android:id="@+id/title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:maxLines="3"
+        android:ellipsize="end"
+        android:textSize="20sp"
+        android:textStyle="bold" />
+
+    <SeekBar
+        android:id="@+id/seek"
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:layout_marginTop="8dp" />
+
+    <TextView
+        android:id="@+id/time"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:text="--:-- / --:--"
+        android:textSize="16sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:baselineAligned="false"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btn_restart"
+            style="@style/BigButton"
+            android:text="⏮\n最初" />
+
+        <Button
+            android:id="@+id/btn_back10"
+            style="@style/BigButton"
+            android:text="-10秒" />
+
+        <Button
+            android:id="@+id/btn_play"
+            style="@style/BigButton"
+            android:text="▶"
+            android:textSize="26sp" />
+
+        <Button
+            android:id="@+id/btn_fwd10"
+            style="@style/BigButton"
+            android:text="+10秒" />
+
+        <Button
+            android:id="@+id/btn_next"
+            style="@style/BigButton"
+            android:text="⏭\n次の曲" />
+    </LinearLayout>
+
+    <Button
+        android:id="@+id/btn_adjust"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:textAllCaps="false"
+        android:textSize="14sp"
+        android:text="速度・キー調整（1.00倍／原曲キー）" />
+
+    <ListView
+        android:id="@+id/list"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="8dp"
+        android:layout_weight="1"
+        android:choiceMode="singleChoice" />
+
+    <LinearLayout
+        android:id="@+id/selection_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <Button
+            android:id="@+id/btn_sel_all"
+            style="@style/SmallButton"
+            android:text="全選択" />
+
+        <Button
+            android:id="@+id/btn_sel_delete"
+            style="@style/SmallButton"
+            android:text="削除（0）"
+            android:textColor="#FF8A80" />
+
+        <Button
+            android:id="@+id/btn_sel_cancel"
+            style="@style/SmallButton"
+            android:text="キャンセル" />
+    </LinearLayout>
+</LinearLayout>
