@@ -76,6 +76,17 @@ class FloatingControls(private val service: PlaybackService) {
 
     private val bubbleSize get() = dp(56)
 
+    // 稼働ボタン（配達ログの稼働ログへ送る）
+    private var shiftBtn: TextView? = null
+    private var chooser: View? = null
+
+    init {
+        ShiftClient.onChange = {
+            updateBubble()
+            updateMenuTexts()
+        }
+    }
+
     private val ticker = object : Runnable {
         override fun run() {
             updateMenuTexts()
@@ -90,7 +101,7 @@ class FloatingControls(private val service: PlaybackService) {
         val prefs = Prefs.get(service)
         val want = prefs.getBoolean(Prefs.KEY_FLOAT_ON, false) &&
             Settings.canDrawOverlays(service) &&
-            service.player.mediaItemCount > 0
+            (service.player.mediaItemCount > 0 || ShiftClient.configured(service))
         if (want) showBubble() else hideAll()
     }
 
@@ -146,7 +157,14 @@ class FloatingControls(private val service: PlaybackService) {
     private fun updateBubble() {
         val b = bubble ?: return
         val playing = service.player.isPlaying
-        b.background = circle(if (playing) 0xFF1E88E5.toInt() else 0xFF546E7A.toInt(), stroke = true)
+        val bg = circle(if (playing) 0xFF1E88E5.toInt() else 0xFF546E7A.toInt(), stroke = true)
+        // 縁の色で稼働の状態を見せる：稼働中＝緑、中断中＝黄色、未稼働＝いつもの白
+        when (ShiftClient.snapshot(service).status) {
+            ShiftClient.Status.RUN -> bg.setStroke(dp(5), 0xFF43A047.toInt())
+            ShiftClient.Status.PAUSED -> bg.setStroke(dp(5), 0xFFFFB300.toInt())
+            ShiftClient.Status.IDLE -> {}
+        }
+        b.background = bg
     }
 
     private inner class BubbleTouch(private val lp: WindowManager.LayoutParams) : View.OnTouchListener {
@@ -232,6 +250,7 @@ class FloatingControls(private val service: PlaybackService) {
         updateMenuTexts()
         handler.removeCallbacks(ticker)
         handler.post(ticker)
+        ShiftClient.sync(service) // パソコンの画面で押した分も反映
     }
 
     fun closeMenu() {
@@ -241,6 +260,8 @@ class FloatingControls(private val service: PlaybackService) {
         menuTitle = null
         menuTime = null
         menuPlay = null
+        shiftBtn = null
+        chooser = null
     }
 
     /** ウィジェットと同じ並びの操作 */
@@ -310,6 +331,9 @@ class FloatingControls(private val service: PlaybackService) {
             setPadding(dp(10), dp(8), dp(10), dp(10))
             isClickable = true // パネル上のタップでは閉じない
         }
+        panel.addView(shiftButton(), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(52)
+        ).apply { bottomMargin = dp(8) })
         infoViews(panel)
         val row = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL }
         actions().forEachIndexed { i, (label, onTap) ->
@@ -356,6 +380,9 @@ class FloatingControls(private val service: PlaybackService) {
             setPadding(dp(12), dp(8), dp(12), dp(8))
             isClickable = true
         }
+        card.addView(shiftButton(), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+        ).apply { bottomMargin = dp(6) })
         infoViews(card)
         root.addView(card, FrameLayout.LayoutParams(cardWidth, ViewGroup.LayoutParams.WRAP_CONTENT))
 
@@ -393,7 +420,126 @@ class FloatingControls(private val service: PlaybackService) {
         }
     }
 
+    // ---- 稼働ボタン ----
+
+    private fun shiftButton(): TextView = TextView(service).apply {
+        gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        textSize = 15f
+        typeface = Typeface.DEFAULT_BOLD
+        setOnClickListener {
+            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            onShiftTap()
+        }
+        shiftBtn = this
+    }
+
+    private fun updateShiftButton() {
+        val b = shiftBtn ?: return
+        if (!ShiftClient.configured(service)) {
+            b.text = "稼働ログ連携が未設定（タップで設定）"
+            b.background = rounded(0xFF455A64.toInt(), 12)
+            return
+        }
+        val s = ShiftClient.snapshot(service)
+        val wait = ShiftClient.pending(service).let { if (it > 0) "・送信待ち${it}件" else "" }
+        val err = if (ShiftClient.lastError() == "key") "・合言葉が違います" else ""
+        when (s.status) {
+            ShiftClient.Status.IDLE -> {
+                val done = ShiftClient.PARTS.filter { s.parts[it]?.en?.isNotEmpty() == true }
+                b.text = "未稼働　タップで開始" + (if (done.isNotEmpty()) "（済：${done.joinToString("・")}）" else "") + wait + err
+                b.background = rounded(0xFF37474F.toInt(), 12)
+            }
+            ShiftClient.Status.RUN -> {
+                val p = s.parts[s.active]!!
+                b.text = "${s.active}の部 稼働中 ${p.st}〜（${ShiftClient.hm(ShiftClient.workedMin(p))}）$wait$err"
+                b.background = rounded(0xFF2E7D32.toInt(), 12)
+            }
+            ShiftClient.Status.PAUSED -> {
+                val p = s.parts[s.active]!!
+                b.text = "${s.active}の部 中断中 ${p.ps}〜（${ShiftClient.hm(ShiftClient.span(p.ps, ShiftClient.nowHM()))}）$wait$err"
+                b.background = rounded(0xFFF9A825.toInt(), 12)
+            }
+        }
+    }
+
+    private fun onShiftTap() {
+        if (!ShiftClient.configured(service)) { openAppScreen(); return }
+        val s = ShiftClient.snapshot(service)
+        when (s.status) {
+            ShiftClient.Status.IDLE -> {
+                val opts = ShiftClient.PARTS.filter { s.parts[it]?.en.isNullOrEmpty() }
+                    .map { part -> "${part}の部を開始" to { ShiftClient.act(service, "start", part) } }
+                showChooser("どの部を開始しますか？", opts)
+            }
+            ShiftClient.Status.RUN -> {
+                val part = s.active!!
+                showChooser("${part}の部 稼働中", listOf(
+                    "中断（食事など）" to { ShiftClient.act(service, "pause", part) },
+                    "終了" to { ShiftClient.act(service, "end", part) }
+                ))
+            }
+            ShiftClient.Status.PAUSED -> {
+                val part = s.active!!
+                showChooser("${part}の部 中断中", listOf(
+                    "再開" to { ShiftClient.act(service, "resume", part) },
+                    "終了（中断した時刻で終了）" to { ShiftClient.act(service, "end", part) }
+                ))
+            }
+        }
+    }
+
+    /** メニューの上に、選択肢のカードを出す。選ぶかキャンセルで消える */
+    private fun showChooser(title: String, options: List<Pair<String, () -> Unit>>) {
+        val root = menu ?: return
+        chooser?.let { root.removeView(it) }
+        val card = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(0xFA101820.toInt(), 16)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            isClickable = true
+        }
+        card.addView(TextView(service).apply {
+            text = title
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+        val close = { chooser?.let { root.removeView(it) }; chooser = null }
+        options.forEach { (label, action) ->
+            card.addView(TextView(service).apply {
+                text = label
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                textSize = 16f
+                typeface = Typeface.DEFAULT_BOLD
+                background = rounded(if (label.startsWith("終了")) 0xFFC62828.toInt() else 0xFF1E88E5.toInt(), 12)
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    close()
+                    action()
+                    updateBubble()
+                    updateMenuTexts()
+                }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply { bottomMargin = dp(8) })
+        }
+        card.addView(TextView(service).apply {
+            text = "キャンセル"
+            gravity = Gravity.CENTER
+            setTextColor(0xFFB0BEC5.toInt())
+            textSize = 15f
+            background = rounded(0xFF37474F.toInt(), 12)
+            setOnClickListener { close() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)))
+        val (sw, _) = screenSize()
+        val w = minOf(sw - dp(48), dp(320))
+        root.addView(card, FrameLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        chooser = card
+    }
+
     private fun updateMenuTexts() {
+        updateShiftButton()
         if (menu == null) return
         val p = service.player
         menuTitle?.text = service.currentTitle() ?: ""

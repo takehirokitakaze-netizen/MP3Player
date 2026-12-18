@@ -97,6 +97,7 @@ class MainActivity : Activity() {
 
         findViewById<Button>(R.id.btn_float).setOnClickListener { toggleFloating() }
         findViewById<Button>(R.id.btn_float_style).setOnClickListener { toggleFloatingStyle() }
+        findViewById<Button>(R.id.btn_shift).setOnClickListener { showShiftSettings() }
 
         findViewById<Button>(R.id.btn_restart).setOnClickListener { controller?.seekTo(0) }
         findViewById<Button>(R.id.btn_back10).setOnClickListener { seekBy(-10_000) }
@@ -474,6 +475,53 @@ class MainActivity : Activity() {
         }
         updateFloatingButtons()
         PlaybackService.instance?.floating?.refresh()
+    }
+
+    /** 稼働ログ連携：受け口のURLと合言葉を入れる */
+    private fun showShiftSettings() {
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+        }
+        val urlIn = android.widget.EditText(this).apply {
+            hint = "受け口のURL（https://script.google.com/…/exec）"
+            setText(ShiftClient.url(this@MainActivity))
+            isSingleLine = true
+        }
+        val keyIn = android.widget.EditText(this).apply {
+            hint = "合言葉"
+            setText(ShiftClient.key(this@MainActivity))
+            isSingleLine = true
+        }
+        val info = android.widget.TextView(this).apply {
+            text = "浮きボタンのメニューに「稼働」ボタンが出ます。押した時刻は配達ログの「稼働ログ」シートに送られます。"
+            textSize = 13f
+        }
+        box.addView(urlIn); box.addView(keyIn); box.addView(info)
+        AlertDialog.Builder(this)
+            .setTitle("稼働ログ連携")
+            .setView(box)
+            .setPositiveButton("保存して接続テスト") { _, _ ->
+                ShiftClient.saveConfig(this, urlIn.text.toString(), keyIn.text.toString())
+                PlaybackService.instance?.floating?.refresh()
+                Thread {
+                    val res = if (ShiftClient.configured(this)) ShiftClient.call(this, mapOf("op" to "state", "d" to ShiftClient.today())) else null
+                    val msg = when {
+                        !ShiftClient.configured(this) -> "URL（https://〜）と合言葉を入れてください"
+                        res == null -> "つながりませんでした。URLと電波を確認してください"
+                        !res.optBoolean("ok") && res.optString("err") == "key" -> "合言葉が違います"
+                        !res.optBoolean("ok") -> "受け口のエラー：" + res.optString("err")
+                        else -> "つながりました。浮きボタンから稼働を記録できます"
+                    }
+                    runOnUiThread {
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                        if (res != null && res.optBoolean("ok")) ShiftClient.sync(this)
+                    }
+                }.start()
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
     }
 
     private fun toggleFloatingStyle() {

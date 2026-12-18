@@ -47,6 +47,12 @@
             android:text="モード：ラジオ" />
     </LinearLayout>
 
+    <Button
+        android:id="@+id/btn_shift"
+        style="@style/SmallButton"
+        android:layout_width="match_parent"
+        android:text="稼働ログ連携（配達ログ）" />
+
     <TextView
         android:id="@+id/title"
         android:layout_width="match_parent"
