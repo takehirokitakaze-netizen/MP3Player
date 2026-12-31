@@ -30,7 +30,7 @@ object ShiftClient {
 
     enum class Status { IDLE, RUN, PAUSED }
 
-    data class Part(val st: String, val en: String, val bk: Int, val ps: String)
+    data class Part(val st: String, val en: String, val bk: Int, val ps: String, val amt: Boolean = false)
 
     /** 今の状態。active は稼働中・中断中の部（無ければ null） */
     data class Snapshot(val d: String, val parts: Map<String, Part>, val active: String?, val status: Status)
@@ -76,7 +76,7 @@ object ShiftClient {
         val parts = mutableMapOf<String, Part>()
         o.optJSONObject("parts")?.let { ps ->
             for (name in PARTS) ps.optJSONObject(name)?.let {
-                parts[name] = Part(it.optString("st"), it.optString("en"), it.optInt("bk"), it.optString("ps"))
+                parts[name] = Part(it.optString("st"), it.optString("en"), it.optInt("bk"), it.optString("ps"), it.optBoolean("amt"))
             }
         }
         val active = PARTS.lastOrNull { parts[it]?.let { p -> p.st.isNotEmpty() && p.en.isEmpty() } == true }
@@ -92,7 +92,7 @@ object ShiftClient {
 
     private fun saveSnapshot(c: Context, d: String, parts: Map<String, Part>) {
         val ps = JSONObject()
-        parts.forEach { (k, p) -> ps.put(k, JSONObject().put("st", p.st).put("en", p.en).put("bk", p.bk).put("ps", p.ps)) }
+        parts.forEach { (k, p) -> ps.put(k, JSONObject().put("st", p.st).put("en", p.en).put("bk", p.bk).put("ps", p.ps).put("amt", p.amt)) }
         prefs(c).edit().putString(K_STATE, JSONObject().put("d", d).put("parts", ps).toString()).apply()
     }
 
@@ -123,6 +123,29 @@ object ShiftClient {
         flush(c)
     }
 
+    /** 終わった部の金額と件数。tot＝true なら「アプリの今日の合計」（前の部の分は受け口で引く） */
+    fun amount(c: Context, part: String, d: String, r: Int, rt: Int, u: Int, ut: Int, tot: Boolean) {
+        val s = snapshot(c)
+        if (s.d == d) {
+            val parts = s.parts.toMutableMap()
+            parts[part]?.let { parts[part] = it.copy(amt = true) }
+            saveSnapshot(c, s.d, parts)
+        }
+        val q = queue(c)
+        q.put(JSONObject().put("op", "amount").put("part", part).put("d", d).put("t", "")
+            .put("r", r).put("rt", rt).put("u", u).put("ut", ut).put("tot", if (tot) 1 else 0))
+        prefs(c).edit().putString(K_QUEUE, q.toString()).putBoolean(K_TOT, tot).apply()
+        notifyChange()
+        flush(c)
+    }
+
+    private const val K_TOT = "tot"
+    /** 前回「アプリの今日の合計」で入れたか */
+    fun lastTot(c: Context) = prefs(c).getBoolean(K_TOT, true)
+
+    /** 終わったのに金額がまだの部（無ければ null） */
+    fun needAmount(s: Snapshot): String? = PARTS.lastOrNull { s.parts[it]?.let { p -> p.en.isNotEmpty() && !p.amt } == true }
+
     private fun queue(c: Context): JSONArray =
         try { JSONArray(prefs(c).getString(K_QUEUE, "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
 
@@ -138,10 +161,12 @@ object ShiftClient {
                     val q = queue(app)
                     if (q.length() == 0) break
                     val op = q.getJSONObject(0)
-                    val res = call(app, mapOf(
+                    val params = mutableMapOf(
                         "op" to op.getString("op"), "part" to op.getString("part"),
-                        "d" to op.getString("d"), "t" to op.getString("t")
-                    )) ?: break                       // 電波なし：次の機会に
+                        "d" to op.getString("d"), "t" to op.optString("t")
+                    )
+                    for (k in listOf("r", "rt", "u", "ut", "tot")) if (op.has(k)) params[k] = op.get(k).toString()
+                    val res = call(app, params) ?: break   // 電波なし：次の機会に
                     if (!res.optBoolean("ok")) {
                         lastError = res.optString("err")
                         if (res.optString("err") == "key") break  // 合言葉違いは送り続けても無駄
@@ -173,7 +198,7 @@ object ShiftClient {
         val parts = mutableMapOf<String, Part>()
         st.optJSONObject("parts")?.let { ps ->
             for (name in PARTS) ps.optJSONObject(name)?.let {
-                parts[name] = Part(it.optString("st"), it.optString("en"), it.optInt("bk"), it.optString("ps"))
+                parts[name] = Part(it.optString("st"), it.optString("en"), it.optInt("bk"), it.optString("ps"), it.optBoolean("amt"))
             }
         }
         saveSnapshot(c, st.optString("d", today()), parts)

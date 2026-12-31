@@ -289,6 +289,19 @@ class FloatingControls(private val service: PlaybackService) {
             }
         }
 
+    /** 終わった部の金額・件数を入れる小さな画面を開く */
+    private fun openAmount(part: String, d: String) {
+        closeMenu()
+        try {
+            service.startActivity(
+                Intent(service, ShiftAmountActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    .putExtra(ShiftAmountActivity.EXTRA_PART, part)
+                    .putExtra(ShiftAmountActivity.EXTRA_DATE, d)
+            )
+        } catch (_: Exception) { }
+    }
+
     private fun openAppScreen(shiftSettings: Boolean = false) {
         closeMenu()
         try {
@@ -448,8 +461,14 @@ class FloatingControls(private val service: PlaybackService) {
         when (s.status) {
             ShiftClient.Status.IDLE -> {
                 val done = ShiftClient.PARTS.filter { s.parts[it]?.en?.isNotEmpty() == true }
-                b.text = "未稼働　タップで開始" + (if (done.isNotEmpty()) "（済：${done.joinToString("・")}）" else "") + wait + err
-                b.background = rounded(0xFF37474F.toInt(), 12)
+                val np = ShiftClient.needAmount(s)
+                if (np != null) {
+                    b.text = "${np}の部 金額が未入力（タップで入力）$wait$err"
+                    b.background = rounded(0xFF6A1B9A.toInt(), 12)
+                } else {
+                    b.text = "未稼働　タップで開始" + (if (done.isNotEmpty()) "（済：${done.joinToString("・")}）" else "") + wait + err
+                    b.background = rounded(0xFF37474F.toInt(), 12)
+                }
             }
             ShiftClient.Status.RUN -> {
                 val p = s.parts[s.active]!!
@@ -469,22 +488,24 @@ class FloatingControls(private val service: PlaybackService) {
         val s = ShiftClient.snapshot(service)
         when (s.status) {
             ShiftClient.Status.IDLE -> {
-                val opts = ShiftClient.PARTS.filter { s.parts[it]?.en.isNullOrEmpty() }
-                    .map { part -> "${part}の部を開始" to { ShiftClient.act(service, "start", part) } }
-                showChooser("どの部を開始しますか？", opts)
+                val opts = mutableListOf<Pair<String, () -> Unit>>()
+                ShiftClient.needAmount(s)?.let { np -> opts.add("${np}の部の金額を入力" to { openAmount(np, s.d) }) }
+                ShiftClient.PARTS.filter { s.parts[it]?.en.isNullOrEmpty() }
+                    .forEach { part -> opts.add("${part}の部を開始" to { ShiftClient.act(service, "start", part) }) }
+                showChooser("どうしますか？", opts)
             }
             ShiftClient.Status.RUN -> {
                 val part = s.active!!
                 showChooser("${part}の部 稼働中", listOf(
                     "中断（食事など）" to { ShiftClient.act(service, "pause", part) },
-                    "終了" to { ShiftClient.act(service, "end", part) }
+                    "終了" to { ShiftClient.act(service, "end", part); openAmount(part, s.d) }
                 ))
             }
             ShiftClient.Status.PAUSED -> {
                 val part = s.active!!
                 showChooser("${part}の部 中断中", listOf(
                     "再開" to { ShiftClient.act(service, "resume", part) },
-                    "終了（中断した時刻で終了）" to { ShiftClient.act(service, "end", part) }
+                    "終了（中断した時刻で終了）" to { ShiftClient.act(service, "end", part); openAmount(part, s.d) }
                 ))
             }
         }

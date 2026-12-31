@@ -37,6 +37,14 @@
             android:exported="false" />
 
         <activity
+            android:name=".ShiftAmountActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="jp.kitakaze.player.shift"
+            android:theme="@android:style/Theme.Material.Dialog.NoActionBar"
+            android:windowSoftInputMode="stateVisible|adjustResize" />
+
+        <activity
             android:name=".LibraryActivity"
             android:exported="false"
             android:screenOrientation="portrait" />
